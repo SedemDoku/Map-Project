@@ -4,10 +4,12 @@
   <meta charset="utf-8"/>
   <meta name="viewport" content="width=device-width,initial-scale=1"/>
   <title>Sign Up | Corte Navigation</title>
+  
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
 
   <style>
+    /* --- CSS VARIABLES --- */
     :root {
         --bg-dark: #0e1012;
         --bg-card: #17191c;
@@ -15,7 +17,7 @@
         --text-main: #ffffff;
         --text-muted: #9ca3af;
         --primary: #007afc;
-        --primary-hover: #0062ca;
+        --primary-hover: #3379c4;
         --border: #2b2f36;
         --error: #ef4444;
         --success: #10b981;
@@ -23,6 +25,7 @@
 
     * { box-sizing: border-box; margin: 0; padding: 0; }
 
+    /* --- GLOBAL LAYOUT --- */
     body {
         font-family: 'Inter', sans-serif;
         background-color: var(--bg-dark);
@@ -35,7 +38,7 @@
         overflow: hidden;
     }
 
-    /* Abstract Map Background Pattern */
+    /* Background Pattern */
     .bg-pattern {
         position: absolute;
         top: 0; left: 0; width: 100%; height: 100%;
@@ -52,15 +55,15 @@
         width: 100%;
         max-width: 400px;
         padding: 40px;
-        background: rgba(23, 25, 28, 0.85); /* Semi-transparent */
-        backdrop-filter: blur(12px); /* Glassmorphism */
+        background: rgba(23, 25, 28, 0.85);
+        backdrop-filter: blur(12px);
         border: 1px solid var(--border);
         border-radius: 16px;
         box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
         text-align: center;
     }
 
-    /* Logo */
+    /* --- HEADER AND TYPOGRAPHY --- */
     .logo {
         display: flex;
         align-items: center;
@@ -86,7 +89,7 @@
         margin-bottom: 24px;
     }
 
-    /* Inputs */
+    /* --- FORM ELEMENTS --- */
     .input-group {
         position: relative;
         margin-bottom: 16px;
@@ -105,7 +108,7 @@
 
     input {
         width: 100%;
-        padding: 12px 12px 12px 40px; /* space for icon */
+        padding: 12px 12px 12px 40px;
         background: var(--bg-input);
         border: 1px solid var(--border);
         border-radius: 8px;
@@ -123,7 +126,7 @@
         color: #555;
     }
 
-    /* Button */
+    /* --- BUTTONS --- */
     button {
         width: 100%;
         padding: 12px;
@@ -154,7 +157,7 @@
         transform: none;
     }
 
-    /* Footer Links */
+    /* --- FOOTER AND STATUS MESSAGES --- */
     .meta {
         margin-top: 24px;
         font-size: 0.9rem;
@@ -171,7 +174,6 @@
         text-decoration: underline;
     }
 
-    /* Status Messages */
     .status-msg {
         font-size: 0.85rem;
         margin-top: 12px;
@@ -180,7 +182,6 @@
     }
     .error { color: var(--error); }
     .success { color: var(--success); }
-
   </style>
 </head>
 <body>
@@ -196,13 +197,13 @@
     <p class="subtitle">Join the community mapping Accra.</p>
 
     <div class="input-group">
-        <i class="fa-regular fa-user"></i>
-        <input type="text" id="username" placeholder="Choose a Username">
+        <i class="fa-regular fa-envelope"></i>
+        <input type="email" id="email" placeholder="Your Gmail Address" required>
     </div>
 
     <div class="input-group">
         <i class="fa-solid fa-lock"></i>
-        <input type="password" id="password" placeholder="Create Password">
+        <input type="password" id="password" placeholder="Create Password (8+ characters)" required>
     </div>
 
     <button id="signupBtn">Sign Up</button>
@@ -215,20 +216,37 @@
   </div>
 
   <script>
+    const MIN_PASS_LENGTH = 8;
+    const GMAIL_REGEX = /^[^\s@]+@gmail\.com$/;
+
     document.getElementById("signupBtn").addEventListener("click", async () => {
-      const user = document.getElementById("username").value;
+      const email = document.getElementById("email").value.trim();
       const pass = document.getElementById("password").value;
       const statusDiv = document.getElementById("statusMsg");
       const btn = document.getElementById("signupBtn");
 
-      // Client-side validation
-      if (!user || !pass) {
+      // --- CLIENT-SIDE VALIDATION ---
+      
+      if (!email || !pass) {
           statusDiv.className = "status-msg error";
-          statusDiv.textContent = "Username and password are required.";
+          statusDiv.textContent = "Email and password are required.";
+          return;
+      }
+      
+      if (pass.length < MIN_PASS_LENGTH) {
+          statusDiv.className = "status-msg error";
+          statusDiv.textContent = `Password must be at least ${MIN_PASS_LENGTH} characters long.`;
           return;
       }
 
-      // Loading State
+      if (!GMAIL_REGEX.test(email)) {
+          statusDiv.className = "status-msg error";
+          statusDiv.textContent = "Please enter a valid Gmail address (e.g., user@gmail.com).";
+          return;
+      }
+
+      // --- API CALL ---
+
       btn.textContent = "Creating Account...";
       btn.disabled = true;
       statusDiv.textContent = "";
@@ -237,10 +255,9 @@
         const res = await fetch('signup.php', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ username: user, password: pass })
+          body: JSON.stringify({ email: email, password: pass })
         });
         
-        // Check for non-JSON responses
         const contentType = res.headers.get("content-type");
         if (!contentType || !contentType.includes("application/json")) {
             throw new Error("Server returned invalid response");
@@ -250,16 +267,16 @@
 
         if (data.status === "success") {
           statusDiv.className = "status-msg success";
-          statusDiv.textContent = "Account created successfully!";
+          statusDiv.textContent = "Account created successfully! Redirecting to login...";
           btn.style.background = "var(--success)";
-          btn.textContent = "Redirecting...";
+          btn.textContent = "Success!";
           
           setTimeout(() => {
               window.location.href = "login.html";
           }, 1500);
         } else {
           statusDiv.className = "status-msg error";
-          statusDiv.textContent = data.message || "Signup failed.";
+          statusDiv.textContent = data.message || "Signup failed. Please try a different email.";
           btn.textContent = "Sign Up";
           btn.disabled = false;
         }

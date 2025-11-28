@@ -51,15 +51,14 @@
         width: 100%;
         max-width: 400px;
         padding: 40px;
-        background: rgba(23, 25, 28, 0.85); /* Semi-transparent */
-        backdrop-filter: blur(12px); /* Glassmorphism */
+        background: rgba(23, 25, 28, 0.85);
+        backdrop-filter: blur(12px);
         border: 1px solid var(--border);
         border-radius: 16px;
         box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
         text-align: center;
     }
 
-    /* Logo */
     .logo {
         display: flex;
         align-items: center;
@@ -85,7 +84,6 @@
         margin-bottom: 24px;
     }
 
-    /* Inputs */
     .input-group {
         position: relative;
         margin-bottom: 16px;
@@ -104,7 +102,7 @@
 
     input {
         width: 100%;
-        padding: 12px 12px 12px 40px; /* space for icon */
+        padding: 12px 12px 12px 40px;
         background: var(--bg-input);
         border: 1px solid var(--border);
         border-radius: 8px;
@@ -118,11 +116,43 @@
         border-color: var(--primary);
     }
 
-    input::placeholder {
-        color: #555;
+    /* --- NEW STYLES FOR REMEMBER/FORGOT --- */
+    .form-options {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-bottom: 20px;
+        font-size: 0.85rem;
+        color: var(--text-muted);
     }
 
-    /* Button */
+    .remember-me {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        cursor: pointer;
+        user-select: none;
+    }
+
+    .remember-me input {
+        width: auto;
+        padding: 0;
+        margin: 0;
+        accent-color: var(--primary); /* Colors the checkbox blue */
+        cursor: pointer;
+    }
+
+    .forgot-link {
+        color: var(--text-muted);
+        transition: color 0.2s;
+    }
+    
+    .forgot-link:hover {
+        color: var(--primary);
+        text-decoration: underline;
+    }
+    /* -------------------------------------- */
+
     button {
         width: 100%;
         padding: 12px;
@@ -133,19 +163,12 @@
         font-weight: 600;
         font-size: 1rem;
         cursor: pointer;
-        margin-top: 8px;
         transition: background 0.2s, transform 0.1s;
     }
 
-    button:hover {
-        background: var(--primary-hover);
-    }
+    button:hover { background: var(--primary-hover); }
+    button:active { transform: scale(0.98); }
 
-    button:active {
-        transform: scale(0.98);
-    }
-
-    /* Footer Links */
     .meta {
         margin-top: 24px;
         font-size: 0.9rem;
@@ -158,11 +181,8 @@
         font-weight: 500;
     }
 
-    a:hover {
-        text-decoration: underline;
-    }
+    a:hover { text-decoration: underline; }
 
-    /* Error State */
     .error {
         color: var(--error);
         font-size: 0.85rem;
@@ -184,8 +204,8 @@
     <p class="subtitle">Please enter your details to sign in.</p>
 
     <div class="input-group">
-        <i class="fa-regular fa-user"></i>
-        <input type="text" id="username" placeholder="Username">
+        <i class="fa-regular fa-envelope"></i>
+        <input type="email" id="email" placeholder="name@gmail.com">
     </div>
 
     <div class="input-group">
@@ -193,7 +213,15 @@
         <input type="password" id="password" placeholder="Password">
     </div>
 
-    <button id="loginBtn">Sign in</button>
+    <div class="form-options">
+        <label class="remember-me">
+            <input type="checkbox" id="rememberMe">
+            Remember me
+        </label>
+        <a href="forgot_password.php" class="forgot-link">Forgot password?</a>
+    </div>
+
+    <button id="loginBtn">Login</button>
     
     <div id="errorMsg" class="error"></div>
 
@@ -203,15 +231,31 @@
   </div>
 
   <script>
+    // 1. Check if email is remembered on page load
+    window.addEventListener('DOMContentLoaded', () => {
+        const savedEmail = localStorage.getItem("corte_saved_email");
+        if (savedEmail) {
+            document.getElementById("email").value = savedEmail;
+            document.getElementById("rememberMe").checked = true;
+        }
+    });
+
     document.getElementById("loginBtn").addEventListener("click", async () => {
-      const user = document.getElementById("username").value;
+      const email = document.getElementById("email").value; // Changed variable to email
       const pass = document.getElementById("password").value;
+      const remember = document.getElementById("rememberMe").checked;
       const error = document.getElementById("errorMsg");
       const btn = document.getElementById("loginBtn");
 
-      // Simple validation visual
-      if(!user || !pass) {
+      // Visual Validation
+      if(!email || !pass) {
           error.textContent = "Please fill in all fields.";
+          return;
+      }
+
+      // Basic Email Format Check
+      if(!email.includes("@")) {
+          error.textContent = "Please enter a valid email address.";
           return;
       }
 
@@ -224,10 +268,10 @@
         const res = await fetch('login.php', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ username: user, password: pass })
+          // Sending 'email' instead of 'username'
+          body: JSON.stringify({ email: email, password: pass }) 
         });
         
-        // Check if response is actually JSON
         const contentType = res.headers.get("content-type");
         if (!contentType || !contentType.includes("application/json")) {
             throw new Error("Server returned non-JSON response");
@@ -236,11 +280,17 @@
         const data = await res.json();
 
         if (data.status === "success") {
-          // Save session to browser
-          localStorage.setItem("currentUser", data.username);
+          // Handle "Remember Me"
+          if (remember) {
+              localStorage.setItem("corte_saved_email", email);
+          } else {
+              localStorage.removeItem("corte_saved_email");
+          }
+
+          localStorage.setItem("currentUser", data.username); // Still saving username for display if needed
           localStorage.setItem("userId", data.user_id);
-          // Add visual success feedback before redirect
-          btn.style.background = "#10b981"; // Green
+          
+          btn.style.background = "#10b981"; 
           btn.textContent = "Success!";
           setTimeout(() => {
               window.location.href = "dashboard.html";
@@ -258,7 +308,6 @@
       }
     });
 
-    // Allow "Enter" key to submit
     document.addEventListener('keypress', function (e) {
         if (e.key === 'Enter') {
             document.getElementById('loginBtn').click();
