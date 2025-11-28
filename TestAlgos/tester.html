@@ -1,0 +1,408 @@
+import React, { useState, useEffect, useRef } from 'react';
+import { Bus, MapPin, Navigation, Search, Loader, AlertCircle, Route } from 'lucide-react';
+
+const BusRouteFinderApp = () => {
+  const [map, setMap] = useState(null);
+  const [markers, setMarkers] = useState({ start: null, end: null });
+  const [polylines, setPolylines] = useState([]);
+  const [startCoords, setStartCoords] = useState({ lat: '', lng: '' });
+  const [endCoords, setEndCoords] = useState({ lat: '', lng: '' });
+  const [routeResult, setRouteResult] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
+  const mapRef = useRef(null);
+  const googleMapsLoaded = useRef(false);
+
+  // Load Google Maps script
+  useEffect(() => {
+    if (googleMapsLoaded.current) return;
+
+    const script = document.createElement('script');
+    script.src = `https://maps.googleapis.com/maps/api/js?key=AIzaSyB41DRUbKWJHPxaFjMAwdrzWzbVKartNGg&libraries=geometry`;
+    script.async = true;
+    script.onload = initMap;
+    document.head.appendChild(script);
+    googleMapsLoaded.current = true;
+
+    return () => {
+      if (script.parentNode) {
+        script.parentNode.removeChild(script);
+      }
+    };
+  }, []);
+
+  const initMap = () => {
+    if (!window.google || !mapRef.current) return;
+
+    // Center on Accra, Ghana
+    const center = { lat: 5.6037, lng: -0.1870 };
+    
+    const mapInstance = new window.google.maps.Map(mapRef.current, {
+      zoom: 12,
+      center: center,
+      mapTypeControl: true,
+      streetViewControl: false,
+      fullscreenControl: true,
+    });
+
+    setMap(mapInstance);
+
+    // Add click listener to place markers
+    mapInstance.addListener('click', (e) => {
+      const lat = e.latLng.lat();
+      const lng = e.latLng.lng();
+      
+      if (!markers.start) {
+        addMarker('start', lat, lng, mapInstance);
+      } else if (!markers.end) {
+        addMarker('end', lat, lng, mapInstance);
+      }
+    });
+  };
+
+  const addMarker = (type, lat, lng, mapInstance) => {
+    const marker = new window.google.maps.Marker({
+      position: { lat, lng },
+      map: mapInstance,
+      title: type === 'start' ? 'Start Location' : 'End Location',
+      label: type === 'start' ? 'A' : 'B',
+      icon: {
+        url: `http://maps.google.com/mapfiles/ms/icons/${type === 'start' ? 'green' : 'red'}-dot.png`
+      }
+    });
+
+    setMarkers(prev => ({ ...prev, [type]: marker }));
+    
+    if (type === 'start') {
+      setStartCoords({ lat: lat.toFixed(7), lng: lng.toFixed(7) });
+    } else {
+      setEndCoords({ lat: lat.toFixed(7), lng: lng.toFixed(7) });
+    }
+  };
+
+  const clearMarkers = () => {
+    if (markers.start) markers.start.setMap(null);
+    if (markers.end) markers.end.setMap(null);
+    polylines.forEach(line => line.setMap(null));
+    
+    setMarkers({ start: null, end: null });
+    setPolylines([]);
+    setStartCoords({ lat: '', lng: '' });
+    setEndCoords({ lat: '', lng: '' });
+    setRouteResult(null);
+    setError(null);
+  };
+
+  const simulateRouteFinding = () => {
+    if (!startCoords.lat || !endCoords.lat) {
+      setError('Please select both start and end points on the map');
+      return;
+    }
+
+    setLoading(true);
+    setError(null);
+
+    // Simulate API call
+    setTimeout(() => {
+      // Mock result - in real app, this would call your Python backend
+      const mockResult = {
+        start_stop: {
+          name: "Nearest Bus Stop A",
+          id: 12345,
+          distance_km: 0.25,
+          lat: parseFloat(startCoords.lat),
+          lng: parseFloat(startCoords.lng)
+        },
+        end_stop: {
+          name: "Nearest Bus Stop B",
+          id: 67890,
+          distance_km: 0.18,
+          lat: parseFloat(endCoords.lat),
+          lng: parseFloat(endCoords.lng)
+        },
+        route_type: Math.random() > 0.5 ? "Direct" : "Indirect",
+        route: {
+          name: "Route 42",
+          id: 42,
+          stops: ["Stop 1", "Stop 2", "Stop 3", "Stop 4", "Stop 5"]
+        },
+        transfers_needed: Math.random() > 0.5 ? 1 : 0,
+        journey: [
+          {
+            route_name: "Route 42",
+            route_id: 42,
+            transfer_at: "Central Station"
+          },
+          {
+            route_name: "Route 15",
+            route_id: 15
+          }
+        ]
+      };
+
+      setRouteResult(mockResult);
+      drawRoute(mockResult);
+      setLoading(false);
+    }, 1500);
+  };
+
+  const drawRoute = (result) => {
+    if (!map || !window.google) return;
+
+    // Clear existing polylines
+    polylines.forEach(line => line.setMap(null));
+    const newPolylines = [];
+
+    // Draw line from start to start stop
+    const startLine = new window.google.maps.Polyline({
+      path: [
+        { lat: parseFloat(startCoords.lat), lng: parseFloat(startCoords.lng) },
+        { lat: result.start_stop.lat, lng: result.start_stop.lng }
+      ],
+      geodesic: true,
+      strokeColor: '#10B981',
+      strokeOpacity: 0.6,
+      strokeWeight: 3,
+      map: map
+    });
+    newPolylines.push(startLine);
+
+    // Draw main route line
+    const routeLine = new window.google.maps.Polyline({
+      path: [
+        { lat: result.start_stop.lat, lng: result.start_stop.lng },
+        { lat: result.end_stop.lat, lng: result.end_stop.lng }
+      ],
+      geodesic: true,
+      strokeColor: '#3B82F6',
+      strokeOpacity: 0.8,
+      strokeWeight: 5,
+      map: map
+    });
+    newPolylines.push(routeLine);
+
+    // Draw line from end stop to end
+    const endLine = new window.google.maps.Polyline({
+      path: [
+        { lat: result.end_stop.lat, lng: result.end_stop.lng },
+        { lat: parseFloat(endCoords.lat), lng: parseFloat(endCoords.lng) }
+      ],
+      geodesic: true,
+      strokeColor: '#EF4444',
+      strokeOpacity: 0.6,
+      strokeWeight: 3,
+      map: map
+    });
+    newPolylines.push(endLine);
+
+    setPolylines(newPolylines);
+
+    // Fit bounds to show entire route
+    const bounds = new window.google.maps.LatLngBounds();
+    bounds.extend({ lat: parseFloat(startCoords.lat), lng: parseFloat(startCoords.lng) });
+    bounds.extend({ lat: parseFloat(endCoords.lat), lng: parseFloat(endCoords.lng) });
+    map.fitBounds(bounds);
+  };
+
+  return (
+    <div className="w-full h-screen flex flex-col bg-gray-100">
+      {/* Header */}
+      <div className="bg-white shadow-md z-10">
+        <div className="px-6 py-4">
+          <div className="flex items-center gap-3 mb-2">
+            <Bus className="w-8 h-8 text-indigo-600" />
+            <h1 className="text-2xl font-bold text-gray-800">Bus Route Finder</h1>
+          </div>
+          <p className="text-sm text-gray-600">Click on the map to set start (green) and end (red) points</p>
+        </div>
+      </div>
+
+      <div className="flex-1 flex overflow-hidden">
+        {/* Map Container */}
+        <div className="flex-1 relative">
+          <div ref={mapRef} className="w-full h-full" />
+          
+          {/* Floating Controls */}
+          <div className="absolute top-4 left-4 bg-white rounded-lg shadow-lg p-4 max-w-sm">
+            <div className="space-y-3">
+              <div>
+                <label className="text-xs font-semibold text-gray-700 mb-1 flex items-center gap-1">
+                  <MapPin className="w-3 h-3 text-green-600" />
+                  Start Coordinates
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={startCoords.lat}
+                    readOnly
+                    placeholder="Latitude"
+                    className="flex-1 px-2 py-1 text-sm border rounded bg-gray-50"
+                  />
+                  <input
+                    type="text"
+                    value={startCoords.lng}
+                    readOnly
+                    placeholder="Longitude"
+                    className="flex-1 px-2 py-1 text-sm border rounded bg-gray-50"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="text-xs font-semibold text-gray-700 mb-1 flex items-center gap-1">
+                  <MapPin className="w-3 h-3 text-red-600" />
+                  End Coordinates
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={endCoords.lat}
+                    readOnly
+                    placeholder="Latitude"
+                    className="flex-1 px-2 py-1 text-sm border rounded bg-gray-50"
+                  />
+                  <input
+                    type="text"
+                    value={endCoords.lng}
+                    readOnly
+                    placeholder="Longitude"
+                    className="flex-1 px-2 py-1 text-sm border rounded bg-gray-50"
+                  />
+                </div>
+              </div>
+
+              <div className="flex gap-2 pt-2">
+                <button
+                  onClick={simulateRouteFinding}
+                  disabled={loading || !startCoords.lat || !endCoords.lat}
+                  className="flex-1 bg-indigo-600 text-white px-4 py-2 rounded-lg font-semibold hover:bg-indigo-700 disabled:bg-gray-400 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+                >
+                  {loading ? (
+                    <>
+                      <Loader className="w-4 h-4 animate-spin" />
+                      Finding...
+                    </>
+                  ) : (
+                    <>
+                      <Search className="w-4 h-4" />
+                      Find Route
+                    </>
+                  )}
+                </button>
+                <button
+                  onClick={clearMarkers}
+                  className="px-4 py-2 border border-gray-300 rounded-lg font-semibold hover:bg-gray-50"
+                >
+                  Clear
+                </button>
+              </div>
+
+              {error && (
+                <div className="bg-red-50 border border-red-200 rounded p-2 flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 text-red-600 flex-shrink-0 mt-0.5" />
+                  <p className="text-xs text-red-800">{error}</p>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Results Sidebar */}
+        {routeResult && (
+          <div className="w-96 bg-white shadow-xl overflow-auto">
+            <div className="p-6">
+              <div className="flex items-center gap-2 mb-4">
+                <Route className="w-6 h-6 text-indigo-600" />
+                <h2 className="text-xl font-bold text-gray-800">Route Details</h2>
+              </div>
+
+              {/* Route Type Badge */}
+              <div className="mb-4">
+                <span className={`inline-block px-3 py-1 rounded-full text-sm font-semibold ${
+                  routeResult.route_type === 'Direct' 
+                    ? 'bg-green-100 text-green-800' 
+                    : 'bg-yellow-100 text-yellow-800'
+                }`}>
+                  {routeResult.route_type} Route
+                </span>
+                {routeResult.transfers_needed > 0 && (
+                  <span className="ml-2 text-sm text-gray-600">
+                    ({routeResult.transfers_needed} transfer{routeResult.transfers_needed > 1 ? 's' : ''})
+                  </span>
+                )}
+              </div>
+
+              {/* Start Stop */}
+              <div className="bg-green-50 border border-green-200 rounded-lg p-4 mb-3">
+                <div className="flex items-start gap-2">
+                  <MapPin className="w-5 h-5 text-green-600 flex-shrink-0 mt-0.5" />
+                  <div className="flex-1">
+                    <h3 className="font-semibold text-green-900">Start Stop</h3>
+                    <p className="text-sm text-green-800">{routeResult.start_stop.name}</p>
+                    <p className="text-xs text-green-700 mt-1">
+                      Distance from start: {routeResult.start_stop.distance_km} km
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Route Info */}
+              {routeResult.route && (
+                <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 mb-3">
+                  <h3 className="font-semibold text-blue-900 mb-2 flex items-center gap-2">
+                    <Bus className="w-5 h-5" />
+                    {routeResult.route.name}
+                  </h3>
+                  <div className="space-y-1">
+                    {routeResult.route.stops.map((stop, idx) => (
+                      <div key={idx} className="flex items-center gap-2 text-sm">
+                        <div className="w-2 h-2 rounded-full bg-blue-400" />
+                        <span className="text-blue-800">{stop}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Journey Legs (for indirect routes) */}
+              {routeResult.journey && routeResult.journey.length > 1 && (
+                <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-4 mb-3">
+                  <h3 className="font-semibold text-yellow-900 mb-2">Journey Segments</h3>
+                  {routeResult.journey.map((leg, idx) => (
+                    <div key={idx} className="mb-2 last:mb-0">
+                      <div className="flex items-center gap-2 text-sm font-medium text-yellow-900">
+                        <Bus className="w-4 h-4" />
+                        {leg.route_name}
+                      </div>
+                      {leg.transfer_at && (
+                        <div className="ml-6 text-xs text-yellow-700 mt-1">
+                          Transfer at: {leg.transfer_at}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* End Stop */}
+              <div className="bg-red-50 border border-red-200 rounded-lg p-4">
+                <div className="flex items-start gap-2">
+                  <MapPin className="w-5 h-5 text-red-600 flex-shrink-0 mt-0.5" />
+                  <div className="flex-1">
+                    <h3 className="font-semibold text-red-900">End Stop</h3>
+                    <p className="text-sm text-red-800">{routeResult.end_stop.name}</p>
+                    <p className="text-xs text-red-700 mt-1">
+                      Distance to destination: {routeResult.end_stop.distance_km} km
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
+export default BusRouteFinderApp;

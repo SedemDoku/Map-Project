@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Bus Route Finder Demo (Mapbox)</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <link href="https://api.mapbox.com/mapbox-gl-js/v2.15.0/mapbox-gl.css" rel="stylesheet"/>
+  <script src="https://cdn.jsdelivr.net/npm/@mapbox/polyline@1.1.1/src/polyline.js"></script>
+  <style>
+    #map {
+      height: 400px;
+      width: 100%;
+      margin-bottom: 12px;
+    }
+    .info-panel {
+      padding: 8px;
+      background: #f5f7fa;
+      border: 1px solid #ccc;
+      border-radius: 5px;
+      width: 98%;
+      margin: auto;
+    }
+    label { margin-right: 8px; }
+    input, button { margin: 2px; }
+    .marker-start {background:#007bff; border-radius:50%; width:18px; height:18px; border:2px solid #eee;}
+    .marker-end {background:#fd7e14; border-radius:50%; width:18px; height:18px; border:2px solid #eee;}
+    .marker-stop {background:#28a745; border-radius:50%; width:16px; height:16px; border:2px solid #fff;}
+    .marker-stop-e {background:#ffc107; border-radius:50%; width:16px; height:16px; border:2px solid #fff;}
+  </style>
+</head>
+<body>
+  <h2>Bus Route Finder Demo (Mapbox)</h2>
+  <div>
+    <label>Start Address:</label>
+    <input type="text" id="startAddr" size="32">
+    <button onclick="geocodeInput('startAddr')">Get Coordinates</button>
+    <label>Lat:</label><input type="text" id="startLat" size="8">
+    <label>Lon:</label><input type="text" id="startLon" size="8">
+  </div>
+  <div>
+    <label>End Address:</label>
+    <input type="text" id="endAddr" size="32">
+    <button onclick="geocodeInput('endAddr')">Get Coordinates</button>
+    <label>Lat:</label><input type="text" id="endLat" size="8">
+    <label>Lon:</label><input type="text" id="endLon" size="8">
+  </div>
+  <button onclick="findRoute()">Find Route</button>
+  <button onclick="plotEncodedRouteOnMap()">Plot Encoded Polyline</button>
+  <div id="map"></div>
+  <div class="info-panel" id="info"></div>
+  <script src="https://api.mapbox.com/mapbox-gl-js/v2.15.0/mapbox-gl.js"></script>
+  <script>
+// ======= CONFIG =======
+const MAPBOX_TOKEN = 'YOUR_MAPBOX_ACCESS_TOKEN'; // <<--- INSERT YOUR TOKEN HERE
+// ======= DEMO DATA, REPLACE FOR PRODUCTION =======
+const busStops = [
+  { id: 100, name: "Airport", lat: 5.60645, lon: -0.17731 },
+  { id: 101, name: "Home Touch", lat: 5.58740, lon: -0.16756 },
+  { id: 102, name: "Junction B", lat: 5.59000, lon: -0.17300 },
+  { id: 103, name: "Market", lat: 5.57620, lon: -0.16780 },
+  { id: 104, name: "East Legon", lat: 5.63000, lon: -0.16400 },
+  { id: 105, name: "National Theatre", lat: 5.55610, lon: -0.19510 }
+];
+const routes = [
+    { id: 201, nodes: [100,102,101,103]},   // Airport -> Junction B -> Home Touch -> Market
+    { id: 202, nodes: [104,102,100]},       // East Legon -> Junction B -> Airport
+    { id: 203, nodes: [105,103,101]},       // National Theatre -> Market -> Home Touch
+];
+// ======= ROUTING LOGIC =======
+function haversine(lat1, lon1, lat2, lon2) {
+    // Returns meters
+    const R = 6371e3;
+    const toRad = x => x * Math.PI/180;
+    const phi1 = toRad(lat1), phi2 = toRad(lat2);
+    const dphi = toRad(lat2-lat1), dlambda = toRad(lon2-lon1);
+    const a = Math.sin(dphi/2)**2 + Math.cos(phi1)*Math.cos(phi2)*Math.sin(dlambda/2)**2;
+    return R * 2 * Math.atan2(Math.sqrt(a),Math.sqrt(1-a));
+}
+function nearestStops(lat, lon, k=1) {
+    // returns array of k nearest bus stops with walk distance
+    return busStops.map(s => ({...s, walkDist: haversine(lat,lon,s.lat,s.lon)}))
+            .sort((a,b) => a.walkDist-b.walkDist)
+            .slice(0,k);
+}
+function routeHasNodes(route, startId, endId) {
+    // checks if both node IDs are in route
+    return route.nodes.includes(startId) && route.nodes.includes(endId); 
+}
+function computeRouteSegment(route, startId, endId) {
+    // Returns the polyline segment in correct direction and total ride distance
+    const idxA = route.nodes.indexOf(startId);
+    const idxB = route.nodes.indexOf(endId);
+    if(idxA===-1 || idxB===-1) return null;
+    let seg;
+    if(idxA<=idxB) seg = route.nodes.slice(idxA, idxB+1);
+    else seg = route.nodes.slice(idxB, idxA+1).reverse();
+    let coords = seg.map(id => {
+        const stop = busStops.find(s=>s.id===id); return [stop.lon, stop.lat]; // [lon, lat] for GeoJSON
+    });
+    let rideDist = 0;
+    for(let i=1; i<coords.length; i++) {
+        let prev = busStops.find(s=>s.id === route.nodes[idxA < idxB ? idxA+i-1 : idxB+i-1]);
+        let curr = busStops.find(s=>s.id === route.nodes[idxA < idxB ? idxA+i : idxB+i]);
+        rideDist += haversine(prev.lat, prev.lon, curr.lat, curr.lon);
+    }
+    return {polyline: coords, rideDist};
+}
+// ======= MAPBOX DISPLAY =======
+mapboxgl.accessToken = MAPBOX_TOKEN;
+let map, map_loaded = false;
+let markers = [], stopMarkers = [], polylines = [];
+function setupMap() {
+  map = new mapboxgl.Map({
+    container: 'map',
+    style: 'mapbox://styles/mapbox/streets-v11',
+    center: [-0.17, 5.59],
+    zoom: 12
+  });
+  map.on('load',()=>{ map_loaded = true; });
+}
+function clearMapElements() {
+  markers.forEach(m=>m.remove()); markers = [];
+  stopMarkers.forEach(m=>m.remove()); stopMarkers = [];
+  polylines.forEach(id => {
+      if(map.getSource(id)) map.removeLayer(id);
+      if(map.getLayer(id)) map.removeSource(id);
+  });
+  polylines = [];
+}
+function displayOnMap(sLat,sLon,eLat,eLon,startStops,endStops,best) {
+  clearMapElements();
+  // Start marker
+  const startMarker = new mapboxgl.Marker({ color: '#007bff' })
+       .setLngLat([sLon, sLat]).setPopup(new mapboxgl.Popup().setText('Start')).addTo(map);
+  markers.push(startMarker);
+  // End marker
+  const endMarker = new mapboxgl.Marker({ color: '#fd7e14' })
+       .setLngLat([eLon, eLat]).setPopup(new mapboxgl.Popup().setText('End')).addTo(map);
+  markers.push(endMarker);
+  // Nearest stops
+  startStops.forEach((s,i)=> {
+    const m = new mapboxgl.Marker({ color: '#28a745' })
+      .setLngLat([s.lon, s.lat])
+      .setPopup(new mapboxgl.Popup().setText('Board: '+s.name))
+      .addTo(map);
+    stopMarkers.push(m);
+  });
+  endStops.forEach((s,i)=> {
+    const m = new mapboxgl.Marker({ color: '#ffc107' })
+      .setLngLat([s.lon, s.lat])
+      .setPopup(new mapboxgl.Popup().setText('Alight: '+s.name))
+      .addTo(map);
+    stopMarkers.push(m);
+  });
+  // Route segment polyline as GeoJSON
+  if(best) {
+    const lineId = 'route-segment-'+Math.random();
+    map.addSource(lineId, {
+      'type': 'geojson',
+      'data': {
+        'type':'Feature','geometry':{'type':'LineString','coordinates':best.seg.polyline}
+      }
+    });
+    map.addLayer({
+      'id':lineId,
+      'type':'line',
+      'source':lineId,
+      'layout':{'line-join':'round','line-cap':'round'},
+      'paint':{
+        'line-color':'#1b79d1','line-width':5,'line-opacity':0.7
+      }
+    });
+    polylines.push(lineId);
+    map.flyTo({center:best.seg.polyline[0],zoom:14});
+  } else {
+    map.flyTo({center:[sLon,sLat],zoom:13});
+  }
+}
+// ======= DEMO: PLOT AN ENCODED POLYLINE ON MAP (Mapbox + polyline.js) =======
+function plotEncodedRouteOnMap() {
+  clearMapElements();
+  // Example encoded polyline (demos a zig-zag path).
+  const polylineString = '_p~iF~ps|U_ulLnnqC_mqNvxq`@';
+  // Decode [[lat,lon]...]
+  const coordinates = polyline.decode(polylineString).map(([lat, lng]) => [lng, lat]);
+  const geojson = {
+    type: 'Feature',
+    geometry: { type: 'LineString', coordinates }
+  };
+  // Center on polyline
+  map.flyTo({center: coordinates[0], zoom: 14});
+  // Add to map as new source/layer
+  const lineId = 'test-encoded-polyline';
+  if(map.getSource(lineId)) map.removeLayer(lineId), map.removeSource(lineId);
+  map.addSource(lineId, { type: 'geojson', data: geojson });
+  map.addLayer({
+    id: lineId,
+    type: 'line',
+    source: lineId,
+    layout: { 'line-join': 'round', 'line-cap': 'round' },
+    paint: { 'line-color': '#de2d26', 'line-width': 8, 'line-opacity':0.8 }
+  });
+  polylines.push(lineId);
+}
+// ======= ROUTE LOGIC + CONTROLS =======
+function findRoute() {
+    const sLat = parseFloat(document.getElementById('startLat').value);
+    const sLon = parseFloat(document.getElementById('startLon').value);
+    const eLat = parseFloat(document.getElementById('endLat').value);
+    const eLon = parseFloat(document.getElementById('endLon').value);
+    if(isNaN(sLat)||isNaN(sLon)||isNaN(eLat)||isNaN(eLon)) {
+        showInfo('Please provide start and end coordinates.');
+        return;
+    }
+    const startStops = nearestStops(sLat,sLon,2);
+    const endStops = nearestStops(eLat,eLon,2);
+    let best = null;
+    routes.forEach(route=> {
+      startStops.forEach(ss => {
+        endStops.forEach(ds => {
+          if(routeHasNodes(route,ss.id,ds.id)) {
+              const seg = computeRouteSegment(route,ss.id,ds.id);
+              const total = ss.walkDist + seg.rideDist + ds.walkDist;
+              if(best===null||total<best.totalDist) {
+                best={route:route, start:ss, end:ds, seg:seg, totalDist:total};
+              }
+          }
+        });
+      });
+    });
+    displayOnMap(sLat,sLon,eLat,eLon,startStops,endStops,best);
+    if(best) {
+      showInfo(`<b>Best Direct Route:</b> #${best.route.id}<br>
+      Board at: ${best.start.name} (ID: ${best.start.id}), <b>Walk:</b> ${best.start.walkDist.toFixed(1)} m<br>
+      Segment ride: ${best.seg.rideDist.toFixed(1)} m along bus route (${best.seg.polyline.length} stops)<br>
+      Alight at: ${best.end.name} (ID: ${best.end.id}), <b>Walk:</b> ${best.end.walkDist.toFixed(1)} m<br>
+      <b>Total trip:</b> ${best.totalDist.toFixed(1)} m`);
+    } else {
+      showInfo("No direct route found (<i>hint: try coords around Market, Home Touch, Airport</i>)");
+    }
+}
+function showInfo(html) {
+  document.getElementById('info').innerHTML=html;
+}
+// ======= MAPBOX FORWARD GEOCODING =======
+function geocodeInput(prefix) {
+    let addr = document.getElementById(prefix).value;
+    if(!addr) return;
+    const url = `https://api.mapbox.com/geocoding/v5/mapbox.places/${encodeURIComponent(addr)}.json?access_token=${MAPBOX_TOKEN}`;
+    fetch(url)
+      .then(res=>res.json())
+      .then(data=>{
+        if(data.features && data.features.length) {
+            const [lng,lat] = data.features[0].center;
+            if(prefix=="startAddr") {
+              document.getElementById('startLat').value = lat;
+              document.getElementById('startLon').value = lng;
+            } else {
+              document.getElementById('endLat').value = lat;
+              document.getElementById('endLon').value = lng;
+            }
+        } else {
+          alert("Address not found.");
+        }
+      })
+      .catch(()=>alert("Could not look up address."));
+}
+setupMap();
+  </script>
+</body>
+</html>

@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Location to Coordinates</title>
+    <style>
+        body { font-family: Arial, sans-serif; padding: 20px; }
+        #results { margin-top: 15px; font-weight: bold; }
+    </style>
+</head>
+<body>
+    <h1>Find Coordinates from Location</h1>
+    
+    <label for="locationInput">Enter Location/Address:</label>
+    <input type="text" id="locationInput" value="Eiffel Tower, Paris, France" size="40">
+    <button onclick="geocodeAddress()">Get Coordinates</button>
+    
+    <div id="results"></div>
+    
+    <script async defer
+        src="https://maps.googleapis.com/maps/api/js?key=AIzaSyAmF3jeRV9rWZTUEWXtusYzm95WNJnBNZc&callback=initMap">
+    </script>
+    
+    <script src="geocoder.js"></script>
+</body>
+</html>

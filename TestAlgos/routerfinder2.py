@@ -1,0 +1,385 @@
+import json
+import math
+from collections import defaultdict, deque
+from datetime import datetime
+
+class BusRouteFinder:
+    """
+    An algorithm to find the quickest bus route between two coordinates,
+    prioritizing direct routes and then minimizing transfers.
+    """
+    
+    def __init__(self, bus_stop_file, route_file):
+        """
+        Initializes the route finder with paths to the data files.
+
+        Args:
+            bus_stop_file (str): Path to 'BusStopData_with_relations.json'
+            route_file (str): Path to 'RouteData_filtered.json'
+        """
+        self.bus_stop_file = bus_stop_file
+        self.route_file = route_file
+        
+        # --- Data structures to be built ---
+        # List of all stop elements for distance calculation
+        self.bus_stops = [] 
+        # {stop_id: stop_element}
+        self.stop_id_to_stop = {}
+        # {route_id: route_element}
+        self.route_id_to_route = {}
+        # {route_id: [ordered_stop_ids]}
+        self.route_id_to_stops = {}
+        # {stop_id: {set_of_route_ids}}
+        self.stop_id_to_routes = defaultdict(set)
+        # {route_id: {set_of_connected_route_ids}}
+        self.route_adjacency_graph = defaultdict(set)
+
+    def _haversine(self, lat1, lon1, lat2, lon2):
+        """
+        Calculate the great-circle distance in kilometers between two points 
+        on the earth (specified in decimal degrees).
+        """
+        # Convert decimal degrees to radians
+        lon1, lat1, lon2, lat2 = map(math.radians, [lon1, lat1, lon2, lat2])
+
+        # Haversine formula
+        dlon = lon2 - lon1 
+        dlat = lat2 - lat1 
+        a = math.sin(dlat/2)**2 + math.cos(lat1) * math.cos(lat2) * math.sin(dlon/2)**2
+        c = 2 * math.asin(math.sqrt(a)) 
+        r = 6371 # Radius of earth in kilometers
+        return c * r
+
+    def build_data_structures(self):
+        """
+        Loads all data from files and builds the internal
+        lookup maps and graph.
+        """
+        print("Building data structures...")
+        
+        # --- 1. Load Bus Stop Data ---
+        print(f"Loading bus stop data from '{self.bus_stop_file}'...")
+        try:
+            with open(self.bus_stop_file, 'r') as f:
+                bus_data = json.load(f)
+            
+            if 'elements' in bus_data:
+                self.bus_stops = [el for el in bus_data['elements'] if el.get('type') == 'node']
+                for stop in self.bus_stops:
+                    stop_id = stop.get('id')
+                    if stop_id:
+                        self.stop_id_to_stop[stop_id] = stop
+                        self.stop_id_to_routes[stop_id] = set(stop.get('relations', []))
+            print(f"Loaded {len(self.bus_stops)} bus stops.")
+        except Exception as e:
+            print(f"Error loading bus stop data: {e}")
+            return
+
+        # --- 2. Load Route Data ---
+        print(f"Loading route data from '{self.route_file}'...")
+        try:
+            with open(self.route_file, 'r') as f:
+                route_data = json.load(f)
+
+            if 'elements' in route_data:
+                for route in route_data['elements']:
+                    if route.get('type') == 'relation':
+                        route_id = route.get('id')
+                        if route_id:
+                            self.route_id_to_route[route_id] = route
+                            # Store the ordered list of stop IDs for this route
+                            ordered_stops = [
+                                m['ref'] for m in route.get('members', []) 
+                                if m.get('type') == 'node' and m.get('ref') is not None
+                            ]
+                            self.route_id_to_stops[route_id] = ordered_stops
+            print(f"Loaded {len(self.route_id_to_route)} routes.")
+        except Exception as e:
+            print(f"Error loading route data: {e}")
+            return
+
+        # --- 3. Build Route Adjacency Graph (for transfers) ---
+        print("Building route transfer graph...")
+        # For every stop, look at all routes that pass through it.
+        # All those routes are connected to each other.
+        for stop_id, routes_at_this_stop in self.stop_id_to_routes.items():
+            routes_list = list(routes_at_this_stop)
+            # Iterate through all unique pairs of routes at this stop
+            for i in range(len(routes_list)):
+                for j in range(i + 1, len(routes_list)):
+                    route1 = routes_list[i]
+                    route2 = routes_list[j]
+                    # Add a two-way edge to the graph
+                    self.route_adjacency_graph[route1].add(route2)
+                    self.route_adjacency_graph[route2].add(route1)
+        
+        print(f"Transfer graph built. {len(self.route_adjacency_graph)} routes have transfers.")
+        print("--- Data structures are ready. ---")
+
+    def find_closest_stop(self, lat, lon):
+        """
+        Finds the closest bus stop element to a given lat/lon.
+        """
+        if not self.bus_stops:
+            return None, None
+        
+        min_dist = float('inf')
+        closest_stop = None
+        
+        for stop in self.bus_stops:
+            stop_lat = stop.get('lat')
+            stop_lon = stop.get('lon')
+            if stop_lat is not None and stop_lon is not None:
+                dist = self._haversine(lat, lon, stop_lat, stop_lon)
+                if dist < min_dist:
+                    min_dist = dist
+                    closest_stop = stop
+                    
+        return closest_stop, min_dist
+
+    def _get_stops_for_route(self, route_id, start_stop_id, end_stop_id):
+        """
+        Gets the list of stop names between a start and end stop
+        on a specific route.
+        """
+        ordered_stop_ids = self.route_id_to_stops.get(route_id, [])
+        try:
+            start_index = ordered_stop_ids.index(start_stop_id)
+            end_index = ordered_stop_ids.index(end_stop_id)
+        except ValueError:
+            # One of the stops wasn't in the route's member list
+            return ["Error: Stop order not found in route data."]
+
+        # Get the slice of stops, ensuring correct direction
+        if start_index < end_index:
+            path_stop_ids = ordered_stop_ids[start_index : end_index + 1]
+        else:
+            path_stop_ids = ordered_stop_ids[end_index : start_index + 1]
+            path_stop_ids.reverse() # Reverse to show correct travel direction
+        
+        # Map IDs to names
+        stop_names = []
+        for stop_id in path_stop_ids:
+            stop = self.stop_id_to_stop.get(stop_id)
+            if stop:
+                stop_names.append(stop.get('tags', {}).get('name', f'Stop ID {stop_id}'))
+            else:
+                stop_names.append(f'Stop ID {stop_id}')
+        
+        return stop_names
+
+    def _find_shortest_transfer_path(self, start_route_set, end_route_set):
+        """
+        Performs a Breadth-First Search (BFS) on the route_adjacency_graph
+        to find the path with the fewest transfers.
+        """
+        queue = deque()
+        visited = set()
+        
+        # Start BFS from all routes connected to the start stop
+        # Each queue item is (route_id, path_list)
+        for start_route in start_route_set:
+            queue.append((start_route, [start_route])) # (route, path_so_far)
+            visited.add(start_route)
+            
+        while queue:
+            current_route, path = queue.popleft()
+            
+            # GOAL: Have we reached a route connected to the end stop?
+            if current_route in end_route_set:
+                return path # Found the shortest path!
+                
+            # Explore neighbors (transfers)
+            for neighbor_route in self.route_adjacency_graph[current_route]:
+                if neighbor_route not in visited:
+                    visited.add(neighbor_route)
+                    new_path = path + [neighbor_route]
+                    queue.append((neighbor_route, new_path))
+                    
+        return None # No path found
+
+    def find_route(self, start_lat, start_lon, end_lat, end_lon):
+        """
+        Main public method to find a route between two coordinate pairs.
+        
+        Returns:
+            A dictionary describing the found route.
+        """
+        
+        # --- 1. Find Closest Stops ---
+        start_stop_elem, start_dist = self.find_closest_stop(start_lat, start_lon)
+        end_stop_elem, end_dist = self.find_closest_stop(end_lat, end_lon)
+        
+        if not start_stop_elem or not end_stop_elem:
+            return {"error": "Could not find valid start or end stops."}
+        
+        start_stop_id = start_stop_elem['id']
+        start_stop_name = start_stop_elem.get('tags', {}).get('name', f'Stop ID {start_stop_id}')
+        # --- MODIFICATION START ---
+        start_stop_lat = start_stop_elem.get('lat')
+        start_stop_lon = start_stop_elem.get('lon')
+
+        end_stop_id = end_stop_elem['id']
+        end_stop_name = end_stop_elem.get('tags', {}).get('name', f'Stop ID {end_stop_id}')
+        end_stop_lat = end_stop_elem.get('lat')
+        end_stop_lon = end_stop_elem.get('lon')
+
+        result = {
+            "start_stop": {
+                "name": start_stop_name, 
+                "id": start_stop_id,
+                "lat": start_stop_lat,
+                "lon": start_stop_lon,
+                "distance_km": round(start_dist, 2)
+            },
+            "end_stop": {
+                "name": end_stop_name, 
+                "id": end_stop_id,
+                "lat": end_stop_lat,
+                "lon": end_stop_lon,
+                "distance_km": round(end_dist, 2)
+            }
+        }
+        # --- MODIFICATION END ---
+        
+        # --- 2. Check for Direct Route ---
+        start_routes = self.stop_id_to_routes.get(start_stop_id, set())
+        end_routes = self.stop_id_to_routes.get(end_stop_id, set())
+        
+        if not start_routes:
+            result['error'] = f"Start stop '{start_stop_name}' is not part of any known routes."
+            return result
+        if not end_routes:
+            result['error'] = f"End stop '{end_stop_name}' is not part of any known routes."
+            return result
+        
+        common_routes = start_routes & end_routes
+        
+        if common_routes:
+            direct_route_id = list(common_routes)[0] # Just pick the first one
+            route_info = self.route_id_to_route.get(direct_route_id, {})
+            route_name = route_info.get('tags', {}).get('name', f'Route ID {direct_route_id}')
+            
+            result['route_type'] = "Direct"
+            result['route'] = {
+                "name": route_name,
+                "id": direct_route_id,
+                "stops": self._get_stops_for_route(direct_route_id, start_stop_id, end_stop_id)
+            }
+            return result
+            
+        # --- 3. Find Indirect Route (BFS) ---
+        route_path_ids = self._find_shortest_transfer_path(start_routes, end_routes)
+        
+        if route_path_ids:
+            # We have a list of route IDs, e.g., [1, 2, 3]
+            # Now, let's find the transfer points.
+            journey_legs = []
+            for i in range(len(route_path_ids)):
+                route_id = route_path_ids[i]
+                route_info = self.route_id_to_route.get(route_id, {})
+                route_name = route_info.get('tags', {}).get('name', f'Route ID {route_id}')
+                
+                leg = {"route_name": route_name, "route_id": route_id}
+                
+                # Find transfer stop
+                if i < len(route_path_ids) - 1:
+                    next_route_id = route_path_ids[i+1]
+                    
+                    # Find common stops between this route and the next
+                    current_route_stops = set(self.route_id_to_stops.get(route_id, []))
+                    next_route_stops = set(self.route_id_to_stops.get(next_route_id, []))
+                    
+                    transfer_stop_ids = current_route_stops & next_route_stops
+                    
+                    if transfer_stop_ids:
+                        transfer_stop_id = list(transfer_stop_ids)[0] # Pick one
+                        transfer_stop_elem = self.stop_id_to_stop.get(transfer_stop_id, {})
+                        
+                        transfer_stop_name = transfer_stop_elem.get('tags', {}).get('name', f'Stop ID {transfer_stop_id}')
+                        transfer_stop_lat = transfer_stop_elem.get('lat')
+                        transfer_stop_lon = transfer_stop_elem.get('lon')
+
+                        # Replace the simple string with an object
+                        leg['transfer_at'] = {
+                            "name": transfer_stop_name,
+                            "lat": transfer_stop_lat,
+                            "lon": transfer_stop_lon
+                        }
+                    else:
+                        leg['transfer_at'] = {
+                            "name": "Unknown Transfer Point",
+                            "lat": None,
+                            "lon": None
+                        }
+                        
+                journey_legs.append(leg)
+                
+            result['route_type'] = "Indirect"
+            result['transfers_needed'] = len(route_path_ids) - 1
+            result['journey'] = journey_legs
+            return result
+
+        # --- 4. No Route Found ---
+        result['error'] = "No route found, even with transfers."
+        return result
+    
+    def export_result_to_json(self, result, output_file="route_result.json"):
+        """
+        Exports the route result to a JSON file.
+        
+        Args:
+            result (dict): The route result dictionary
+            output_file (str): Path to the output JSON file
+        """
+        try:
+            # Add metadata to the result
+            export_data = {
+                "timestamp": datetime.now().isoformat(),
+                "result": result
+            }
+            
+            with open(output_file, 'w', encoding='utf-8') as f:
+                json.dump(export_data, f, indent=2, ensure_ascii=False)
+            
+            print(f"\n✓ Route result exported to '{output_file}'")
+            return True
+        except Exception as e:
+            print(f"\n✗ Error exporting to JSON: {e}")
+            return False
+
+# --- Main execution block to test the algorithm ---
+if __name__ == "__main__":
+    
+    # Define file paths
+    # Using the file paths available in this environment
+    BUS_STOP_FILE = "Data\\BusStopData_with_relations.json"
+    ROUTE_FILE = "Data\\RouteData.json"
+    OUTPUT_FILE = "route_result.json"  # Output JSON file
+    
+    # --- Example: Find a route ---
+    
+    #Mile 11
+    START_LAT, START_LON = -0.355911,5.550788
+    
+    # Near "37 Hospital"
+    END_LAT, END_LON = -0.183107,5.587610
+    
+    print(f"Initializing Bus Route Finder...")
+    finder = BusRouteFinder(bus_stop_file=BUS_STOP_FILE, route_file=ROUTE_FILE)
+    
+    # This loads all data and builds the graphs
+    finder.build_data_structures()
+    
+    print("\n" + "="*30)
+    print(f"Finding route from ({START_LAT}, {START_LON}) to ({END_LAT}, {END_LON})...")
+    print("="*30)
+    
+    # Find the route
+    route_result = finder.find_route(START_LAT, START_LON, END_LAT, END_LON)
+    
+    # Pretty-print the JSON result to console
+    print(json.dumps(route_result, indent=2))
+    
+    # Export the result to a JSON file
+    finder.export_result_to_json(route_result, OUTPUT_FILE)

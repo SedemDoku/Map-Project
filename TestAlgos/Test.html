@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Mapbox GL JS map</title>
+<meta name="viewport" content="initial-scale=1,maximum-scale=1,user-scalable=no">
+<link href="https://api.mapbox.com/mapbox-gl-js/v3.15.0/mapbox-gl.css" rel="stylesheet">
+<script src="https://api.mapbox.com/mapbox-gl-js/v3.15.0/mapbox-gl.js"></script>
+<script src="Map_Script.js"></script>
+<link rel="stylesheet" href="https://api.mapbox.com/mapbox-gl-js/plugins/mapbox-gl-geocoder/v4.7.2/mapbox-gl-geocoder.css" type="text/css">
+<script src="https://api.mapbox.com/mapbox-gl-js/plugins/mapbox-gl-geocoder/v4.7.2/mapbox-gl-geocoder.min.js"></script>
+
+<style>
+body { margin: 0; padding: 0; height: 100vh; }
+#map { width: 800px; height: 600px; margin: auto; }
+</style>
+</head>
+<body>
+
+<div id="map"></div>
+<!-- Add this inside the <body>, wherever you want the input to appear -->
+<div>
+  <label for="locationInput1">Enter first Coordinate:</label>
+  <input type="text" id="locationInput1" name="locationInput1" placeholder="Type a location...">
+</div>
+<div id = "button">
+<button onclick="PlotStop('locationInput1')">Get Coordinates</button>
+</div>
+<style>
+   
+</style>
+<div>
+  <label for="locationInput2">Enter second Coordinate:</label>
+  <input type="text" id="locationInput2" name="locationInput2" placeholder="Type a location...">
+</div>
+<div id = "button2">
+<button onclick="PlotStop('locationInput2')">Get Coordinates</button>
+</div>
+
+<div id = "button3">
+<button onclick="PlotRoute('locationInput1', 'locationInput2')">Get Route</button>
+</div>
+
+<script>
+    main();
+</script>
+
+<script>    
+
+async function main() {
+  const accessToken = 'pk.eyJ1IjoiZG9taW5vc3YiLCJhIjoiY21mZjdreHg4MGM1ejJtczdobmJnNGJ4ZiJ9.vayly2KTT0aavNTXSjRT_Q';
+  await Startup(accessToken);
+}
+
+async function Startup(accessToken) {
+  mapboxgl.accessToken = accessToken;
+  const map = new mapboxgl.Map({
+    container: 'map',
+    style: 'mapbox://styles/mapbox/streets-v12',
+    center: [-0.2340, 5.6145],
+    zoom: 12
+  });
+
+  map.on('load', () => {
+    map.addLayer({
+      id: 'bus-stops',
+      type: 'symbol',
+      source: {
+        type: 'vector',
+        url: 'mapbox://mapbox.transit-v2'
+      },
+      'source-layer': 'transit_stop_label',
+      layout: {
+        'icon-image': 'bus-15',
+        'icon-size': 1.5,   // keep this small (20 was too large)
+        'icon-allow-overlap': true,
+        'text-field': ['coalesce', ['get', 'name'], ''],
+        'text-offset': [0, 1.0],
+        'text-size': 12
+      },
+      filter: ['==', ['get','maki'], 'bus']
+    });
+
+    // Add a route as a GeoJSON line
+    const routeCoordinates = [
+      [-122.43199, 37.77766],
+      [-122.43292, 37.77609],
+      [-122.43494, 37.77536]
+    ];
+
+    map.addSource('route', {
+      'type': 'geojson',
+      'data': {
+        'type': 'Feature',
+        'properties': {},
+        'geometry': {
+          'type': 'LineString',
+          'coordinates': routeCoordinates
+        }
+      }
+    });
+
+    map.addLayer({
+      'id': 'route-line',
+      'type': 'line',
+      'source': 'route',
+      'layout': {
+        'line-join': 'round',
+        'line-cap': 'round'
+      },
+      'paint': {
+        'line-color': '#3b9ddd',
+        'line-width': 6
+      }
+    });
+
+    // ✅ Add markers to each route point
+    routeCoordinates.forEach(coord => {
+      new mapboxgl.Marker({ color: 'red' })
+        .setLngLat(coord)
+        .addTo(map);
+    });
+  });
+}
+</script>
+</body>
+</html>
