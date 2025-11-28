@@ -9,7 +9,6 @@
   <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
 
   <style>
-    /* --- CSS VARIABLES --- */
     :root {
         --bg-dark: #0e1012;
         --bg-card: #17191c;
@@ -17,7 +16,7 @@
         --text-main: #ffffff;
         --text-muted: #9ca3af;
         --primary: #007afc;
-        --primary-hover: #3379c4;
+        --primary-hover: #0062ca;
         --border: #2b2f36;
         --error: #ef4444;
         --success: #10b981;
@@ -25,7 +24,6 @@
 
     * { box-sizing: border-box; margin: 0; padding: 0; }
 
-    /* --- GLOBAL LAYOUT --- */
     body {
         font-family: 'Inter', sans-serif;
         background-color: var(--bg-dark);
@@ -37,8 +35,6 @@
         position: relative;
         overflow: hidden;
     }
-
-    /* Background Pattern */
     .bg-pattern {
         position: absolute;
         top: 0; left: 0; width: 100%; height: 100%;
@@ -63,7 +59,6 @@
         text-align: center;
     }
 
-    /* --- HEADER AND TYPOGRAPHY --- */
     .logo {
         display: flex;
         align-items: center;
@@ -89,7 +84,6 @@
         margin-bottom: 24px;
     }
 
-    /* --- FORM ELEMENTS --- */
     .input-group {
         position: relative;
         margin-bottom: 16px;
@@ -126,7 +120,6 @@
         color: #555;
     }
 
-    /* --- BUTTONS --- */
     button {
         width: 100%;
         padding: 12px;
@@ -197,6 +190,11 @@
     <p class="subtitle">Join the community mapping Accra.</p>
 
     <div class="input-group">
+        <i class="fa-regular fa-user"></i>
+        <input type="text" id="username" placeholder="Choose a Username (3-50 chars)" required>
+    </div>
+
+    <div class="input-group">
         <i class="fa-regular fa-envelope"></i>
         <input type="email" id="email" placeholder="Your Gmail Address" required>
     </div>
@@ -204,6 +202,11 @@
     <div class="input-group">
         <i class="fa-solid fa-lock"></i>
         <input type="password" id="password" placeholder="Create Password (8+ characters)" required>
+    </div>
+
+    <div class="input-group">
+        <i class="fa-solid fa-lock"></i>
+        <input type="password" id="confirm_password" placeholder="Confirm Password" required>
     </div>
 
     <button id="signupBtn">Sign Up</button>
@@ -217,35 +220,52 @@
 
   <script>
     const MIN_PASS_LENGTH = 8;
+    const MIN_USER_LENGTH = 3;
+    const MAX_USER_LENGTH = 50;
     const GMAIL_REGEX = /^[^\s@]+@gmail\.com$/;
+    const USERNAME_REGEX = /^[a-zA-Z0-9_]{3,50}$/; 
 
     document.getElementById("signupBtn").addEventListener("click", async () => {
+      const username = document.getElementById("username").value.trim();
       const email = document.getElementById("email").value.trim();
       const pass = document.getElementById("password").value;
+      const confirmPass = document.getElementById("confirm_password").value;
+      
       const statusDiv = document.getElementById("statusMsg");
       const btn = document.getElementById("signupBtn");
 
-      // --- CLIENT-SIDE VALIDATION ---
       
-      if (!email || !pass) {
+      if (!username || !email || !pass || !confirmPass) {
           statusDiv.className = "status-msg error";
-          statusDiv.textContent = "Email and password are required.";
+          statusDiv.textContent = "All fields are required.";
           return;
       }
       
-      if (pass.length < MIN_PASS_LENGTH) {
+      if (!USERNAME_REGEX.test(username)) {
           statusDiv.className = "status-msg error";
-          statusDiv.textContent = `Password must be at least ${MIN_PASS_LENGTH} characters long.`;
+          statusDiv.textContent = "Username must be 3-50 characters, using only letters, numbers, or underscores.";
           return;
       }
 
+    
       if (!GMAIL_REGEX.test(email)) {
           statusDiv.className = "status-msg error";
           statusDiv.textContent = "Please enter a valid Gmail address (e.g., user@gmail.com).";
           return;
       }
 
-      // --- API CALL ---
+      if (pass !== confirmPass) {
+          statusDiv.className = "status-msg error";
+          statusDiv.textContent = "Passwords do not match.";
+          return;
+      }
+
+      if (pass.length < MIN_PASS_LENGTH) {
+          statusDiv.className = "status-msg error";
+          statusDiv.textContent = `Password must be at least ${MIN_PASS_LENGTH} characters long.`;
+          return;
+      }
+
 
       btn.textContent = "Creating Account...";
       btn.disabled = true;
@@ -255,7 +275,11 @@
         const res = await fetch('signup.php', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email: email, password: pass })
+          body: JSON.stringify({ 
+              username: username, 
+              email: email, 
+              password: pass 
+          })
         });
         
         const contentType = res.headers.get("content-type");
@@ -276,7 +300,7 @@
           }, 1500);
         } else {
           statusDiv.className = "status-msg error";
-          statusDiv.textContent = data.message || "Signup failed. Please try a different email.";
+          statusDiv.textContent = data.message || "Signup failed. Please try again.";
           btn.textContent = "Sign Up";
           btn.disabled = false;
         }
@@ -289,7 +313,7 @@
       }
     });
 
-    // Enter key support
+
     document.addEventListener('keypress', function (e) {
         if (e.key === 'Enter') {
             document.getElementById('signupBtn').click();
