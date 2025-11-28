@@ -12,12 +12,20 @@ if (!$user || !$pass) {
     exit;
 }
 
-// Check if user exists
-$check = $conn->prepare("SELECT id FROM users WHERE username = ?");
-$check->bind_param("s", $user);
+// Check if user exists by checking email
+$check = $conn->prepare("SELECT id FROM users WHERE email = ?");
+$check->bind_param("s", $email);
 $check->execute();
-if ($check->get_result()->num_rows > 0) {
-    echo json_encode(["status" => "error", "message" => "Username already taken"]);
+
+// Get the result
+$result = $check->get_result();
+
+if ($result->num_rows > 0) {
+    // Email already exists
+    echo json_encode([
+        "status" => "error",
+        "message" => "Email already registered"
+    ]);
     exit;
 }
 

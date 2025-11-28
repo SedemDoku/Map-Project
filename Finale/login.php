@@ -20,11 +20,24 @@ $result = $stmt->get_result();
 if ($row = $result->fetch_assoc()) {
     // Verify hash
     if (password_verify($pass, $row['password'])) {
-        echo json_encode([
-            "status" => "success", 
+        $response = [
+            "status" => "success",
             "user_id" => $row['id'],
             "username" => $user
-        ]);
+        ];
+
+        // Handle Remember Me
+        if ($remember) {
+            $token = bin2hex(random_bytes(16)); // secure random token
+            $stmt2 = $conn->prepare("UPDATE users SET remember_token=? WHERE id=?");
+            $stmt2->bind_param("si", $token, $row['id']);
+            $stmt2->execute();
+
+            // Set cookie for 30 days, secure & HttpOnly
+            setcookie("remember_token", $token, time() + (30*24*60*60), "/", "", true, true);
+        }
+
+        echo json_encode($response);
     } else {
         echo json_encode(["status" => "error", "message" => "Invalid password"]);
     }

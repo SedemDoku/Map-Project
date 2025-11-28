@@ -5,6 +5,7 @@ require "BusRouteFinder.php";
 
 $input = json_decode(file_get_contents("php://input"), true);
 
+
 if (!isset($input['startLat']) || !isset($input['endLat'])) {
     echo json_encode(["error" => "Coordinates required"]);
     exit;
