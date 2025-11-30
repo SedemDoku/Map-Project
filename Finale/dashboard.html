@@ -190,6 +190,7 @@
     .leg-details { color: var(--text-muted); font-size: 0.85rem; }
     .leg-meta { display: flex; align-items: center; gap: 10px; margin-top: 8px; font-size: 0.8rem; color: var(--text-muted); }
     .badge { background: rgba(0,122,252,0.2); color: var(--primary); padding: 2px 6px; border-radius: 4px; font-size: 0.75rem; font-weight: 600;}
+    .badge.transfer { background: rgba(255,165,0,0.2); color: #ffa500; } /* Orange for transfer */
 
     /* Map */
     #map { flex-grow: 1; height: 100%; }
@@ -243,6 +244,7 @@
 
   <script>
     let map, geocoder, currentPolyline;
+    let markers = []; // Array to hold all markers
 
     // Custom Dark Theme for Google Maps to match the UI
     const mapStyles = [
@@ -278,9 +280,29 @@
       geocoder = new google.maps.Geocoder();
     }
 
+    // Function to clear all map overlays
+    function clearMapOverlays() {
+      if(currentPolyline) currentPolyline.setMap(null);
+      markers.forEach(marker => marker.setMap(null));
+      markers = [];
+    }
+
+    function addMarker(lat, lng, title, iconUrl, label) {
+        const marker = new google.maps.Marker({
+            position: {lat: lat, lng: lng},
+            map: map,
+            title: title,
+            icon: iconUrl,
+            label: label
+        });
+        markers.push(marker);
+        return marker;
+    }
+
     function getCoordinates(address) {
       return new Promise((resolve, reject) => {
-        geocoder.geocode({ address: address + ", Ghana" }, (results, status) => {
+        // Appending 'Accra, Ghana' to improve geocoding accuracy in this region
+        geocoder.geocode({ address: address + ", Accra, Ghana" }, (results, status) => {
           if (status === "OK" && results[0]) {
             const loc = results[0].geometry.location;
             resolve({ lat: loc.lat(), lng: loc.lng() });
@@ -303,7 +325,7 @@
       errorDiv.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Processing...';
       instructDiv.innerHTML = "";
       btn.disabled = true;
-      if(currentPolyline) currentPolyline.setMap(null);
+      clearMapOverlays();
 
       try {
         // 1. Geocode
@@ -334,19 +356,30 @@
         // 3. Visualize
         const route = data.result;
         
-        // Display Instructions
-        if(route.type === "Direct") {
-            const leg = route.legs[0];
+        // Add start and end point markers (using the closest bus stops coordinates)
+        addMarker(route.start_stop.lat, route.start_stop.lon, `Start: ${route.start_stop.name}`, 'http://maps.google.com/mapfiles/ms/icons/green-dot.png', 'A');
+        addMarker(route.end_stop.lat, route.end_stop.lon, `End: ${route.end_stop.name}`, 'http://maps.google.com/mapfiles/ms/icons/red-dot.png', 'B');
+
+        const bounds = new google.maps.LatLngBounds();
+        bounds.extend({lat: route.start_stop.lat, lng: route.start_stop.lon});
+        bounds.extend({lat: route.end_stop.lat, lng: route.end_stop.lon});
+
+        // Display Instructions & Draw Route
+        if(route.route_type === "Direct") {
+            const leg = route.route; // Note the property name change from Python to PHP/JS access
             
             instructDiv.innerHTML = `
                 <div class="leg-card">
                     <span class="leg-header">
-                        <i class="fa-solid fa-bus"></i> Direct Bus Found
+                        <i class="fa-solid fa-bus"></i> Direct Route Found
                     </span>
-                    <div class="leg-details">${leg.route_name}</div>
+                    <div class="leg-details">
+                        Take **${leg.name}** to your destination.
+                    </div>
                     <div class="leg-meta">
-                        <span class="badge">Best Route</span>
+                        <span class="badge">Direct</span>
                         <span><i class="fa-solid fa-stop"></i> ${leg.stops.length} stops</span>
+                        <span><i class="fa-solid fa-route"></i> ${route.total_distance_km} km</span>
                     </div>
                 </div>
             `;
@@ -363,31 +396,80 @@
             });
 
             // Zoom to fit
-            const bounds = new google.maps.LatLngBounds();
             path.forEach(p => bounds.extend(p));
-            map.fitBounds(bounds);
 
-        } else {
+        } else if (route.route_type === "Indirect" && Array.isArray(route.journey)) {
             // Indirect / Multi-leg
-            let html = "<div style='margin-bottom:8px; font-weight:600; color:#fff;'>Route details:</div>";
-            route.legs.forEach((leg, idx) => {
+            let html = `
+                <div style='margin-bottom:8px; font-weight:600; color:#fff;'>
+                    <i class="fa-solid fa-route"></i> Route Details: 
+                    ${route.transfers_needed} Transfers | 
+                    ${route.total_distance_km} km Total
+                </div>
+            `;
+            
+            let polylinePath = [];
+            const colors = ["#007afc", "#4CAF50", "#FFC107", "#E91E63", "#9C27B0"]; // Different colors for legs
+
+            route.journey.forEach((leg, idx) => {
+                const stops = leg.stops || [];
+                const transferInfo = leg.transfer_at ? 
+                    `<br/><span class='leg-details'><i class="fa-solid fa-right-left"></i> Transfer at: **${leg.transfer_at.name}**</span>` : 
+                    '';
+
                 html += `
-                    <div class="leg-card">
-                        <span class="leg-header">Leg ${idx+1}</span>
-                        <div class="leg-details">${leg.route_name}</div>
+                    <div class="leg-card" style="border-left-color: ${colors[idx % colors.length]};">
+                        <span class="leg-header">
+                            <i class="fa-solid fa-bus"></i> Leg ${idx+1}: Take **${leg.route_name}**
+                        </span>
+                        <div class="leg-meta">
+                            <span class="badge" style="background: ${colors[idx % colors.length]}33; color: ${colors[idx % colors.length]};">Route ${idx+1}</span>
+                            <span><i class="fa-solid fa-route"></i> ${leg.distance_km} km</span>
+                            ${transferInfo}
+                        </div>
                     </div>
                 `;
+                
+                // Draw Line for the leg
+                const legPath = stops.map(s => ({lat: s.lat, lng: s.lon}));
+                if(legPath.length > 0) {
+                    new google.maps.Polyline({
+                        path: legPath,
+                        geodesic: true,
+                        strokeColor: colors[idx % colors.length], 
+                        strokeOpacity: 1.0,
+                        strokeWeight: 6,
+                        map: map
+                    });
+
+                    // Extend bounds and add transfer marker
+                    legPath.forEach(p => bounds.extend(p));
+                    if (leg.transfer_at) {
+                        addMarker(
+                            leg.transfer_at.lat, 
+                            leg.transfer_at.lon, 
+                            `Transfer: ${leg.transfer_at.name}`, 
+                            'http://maps.google.com/mapfiles/ms/icons/orange-dot.png', 
+                            `T${idx + 1}`
+                        );
+                    }
+                }
             });
             instructDiv.innerHTML = html;
             errorDiv.style.color = "#eab308"; // Yellow warning color
-            errorDiv.textContent = "Indirect route. Transfers required.";
+            errorDiv.textContent = `Indirect route found with ${route.transfers_needed} transfer(s).`;
+        } else {
+            errorDiv.style.color = "#ef4444";
+            errorDiv.textContent = "No valid route or a specific error occurred: " + (route.error || "Unknown error.");
         }
+
+        map.fitBounds(bounds);
 
       } catch (e) {
         console.error(e);
         btn.disabled = false;
         errorDiv.style.color = "#ef4444";
-        errorDiv.textContent = "Error locating places. Try being more specific.";
+        errorDiv.textContent = "Error locating places or connecting to the service. Try being more specific.";
       }
     });
   </script>

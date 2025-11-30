@@ -1,0 +1,131 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Bus Route Viewer (with Transfers)</title>
+  <style>
+    body { margin:0; font-family: Arial, sans-serif; }
+    #map { height:75vh; width:100%; }
+    #info { padding:12px; background:#f7f7f7; height:25vh; overflow:auto; }
+    .leg { margin-bottom:10px; padding:8px; background:#fff; border-left:4px solid #1976d2; }
+  </style>
+</head>
+<body>
+  <h3 style="margin:10px;">Bus Route Viewer — Transfer points shown</h3>
+  <div id="map"></div>
+  <div id="info">Loading route...</div>
+
+<script>
+async function initMap() {
+  // load the JSON the python exporter writes
+  const raw = await fetch("route_result.json").then(r => r.json());
+  const result = raw.result;
+
+  // create map
+  const map = new google.maps.Map(document.getElementById('map'), {
+    center: { lat: result.start_stop.lat, lng: result.start_stop.lon },
+    zoom: 13
+  });
+
+  const info = document.getElementById('info');
+  info.innerHTML = '';
+
+  // Start & end markers
+  const startMarker = new google.maps.Marker({
+    map, position: { lat: result.start_stop.lat, lng: result.start_stop.lon },
+    title: `Start: ${result.start_stop.name}`, icon: 'https://maps.google.com/mapfiles/ms/icons/green-dot.png'
+  });
+  const endMarker = new google.maps.Marker({
+    map, position: { lat: result.end_stop.lat, lng: result.end_stop.lon },
+    title: `End: ${result.end_stop.name}`, icon: 'https://maps.google.com/mapfiles/ms/icons/red-dot.png'
+  });
+
+  // show summary
+  info.innerHTML += `<p><b>Route type:</b> ${result.route_type || 'N/A'} &nbsp; <b>Total distance:</b> ${result.total_distance_km || 'N/A'} km</p>`;
+
+  const bounds = new google.maps.LatLngBounds();
+  bounds.extend({lat: result.start_stop.lat, lng: result.start_stop.lon});
+  bounds.extend({lat: result.end_stop.lat, lng: result.end_stop.lon});
+
+  // draw legs for indirect route
+  if (result.route_type === 'Indirect' && Array.isArray(result.journey)) {
+    result.journey.forEach((leg, idx) => {
+      // Info block
+      let legHtml = `<div class="leg"><b>Leg ${idx+1}:</b> ${leg.route_name} — ${leg.distance_km} km`;
+      if (leg.transfer_at) legHtml += `<br/><small>Transfer at: ${leg.transfer_at.name}</small>`;
+      legHtml += `<br/><b>Stops:</b><ol>`;
+      info.innerHTML += legHtml;
+
+      // collect coordinates for polyline
+      const polyCoords = [];
+      if (Array.isArray(leg.stops)) {
+        leg.stops.forEach(s => {
+          // s expected to be object with lat/lon after Python change
+          const name = s.name || s.id;
+          info.innerHTML += `<li>${name} (${s.lat ?? 'n/a'}, ${s.lon ?? 'n/a'})</li>`;
+          if (s.lat != null && s.lon != null) {
+            polyCoords.push({ lat: s.lat, lng: s.lon });
+            bounds.extend({ lat: s.lat, lng: s.lon });
+            new google.maps.Marker({
+              map, position: { lat: s.lat, lng: s.lon },
+              title: `${name}`, icon: 'https://maps.google.com/mapfiles/ms/icons/blue-dot.png'
+            });
+          }
+        });
+      } else {
+        info.innerHTML += `<li>No stops data</li>`;
+      }
+      info.innerHTML += `</ol></div>`;
+
+      // draw polyline for this leg if we have coords
+      if (polyCoords.length >= 2) {
+        new google.maps.Polyline({
+          path: polyCoords,
+          map,
+          strokeOpacity: 0.9,
+          strokeWeight: 5
+        });
+      }
+
+      // ALWAYS plot transfer point marker if provided by backend
+      if (leg.transfer_at && leg.transfer_at.lat != null && leg.transfer_at.lon != null) {
+        new google.maps.Marker({
+          map,
+          position: { lat: leg.transfer_at.lat, lng: leg.transfer_at.lon },
+          title: `Transfer: ${leg.transfer_at.name}`,
+          icon: 'https://maps.google.com/mapfiles/ms/icons/yellow-dot.png'
+        });
+        bounds.extend({ lat: leg.transfer_at.lat, lng: leg.transfer_at.lon });
+      }
+    });
+  }
+
+  // Direct route: draw stops if present as objects
+  if (result.route_type === 'Direct' && result.route && Array.isArray(result.route.stops)) {
+    info.innerHTML += `<div class="leg"><b>Direct route:</b> ${result.route.name}<ol>`;
+    const coords = [];
+    result.route.stops.forEach(s => {
+      const name = s.name || s.id;
+      info.innerHTML += `<li>${name} (${s.lat ?? 'n/a'}, ${s.lon ?? 'n/a'})</li>`;
+      if (s.lat != null && s.lon != null) {
+        coords.push({ lat: s.lat, lng: s.lon });
+        new google.maps.Marker({ map, position: { lat: s.lat, lng: s.lon }, title: name });
+        bounds.extend({ lat: s.lat, lng: s.lon });
+      }
+    });
+    info.innerHTML += `</ol></div>`;
+    if (coords.length >= 2) {
+      new google.maps.Polyline({ path: coords, map, strokeWeight: 5, strokeOpacity: 0.9 });
+    }
+  }
+
+  map.fitBounds(bounds);
+}
+
+</script>
+
+<script async defer
+  src="https://maps.googleapis.com/maps/api/js?key=AIzaSyAmF3jeRV9rWZTUEWXtusYzm95WNJnBNZc&callback=initMap">
+</script>
+</body>
+</html>

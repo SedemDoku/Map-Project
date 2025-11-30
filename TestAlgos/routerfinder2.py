@@ -6,7 +6,7 @@ from datetime import datetime
 class BusRouteFinder:
     """
     An algorithm to find the quickest bus route between two coordinates,
-    prioritizing direct routes and then minimizing transfers.
+    prioritizing routes with the shortest total travel distance.
     """
     
     def __init__(self, bus_stop_file, route_file):
@@ -137,57 +137,124 @@ class BusRouteFinder:
                     
         return closest_stop, min_dist
 
+    def _calculate_route_distance(self, route_id, start_stop_id, end_stop_id):
+        """
+        Calculate the total distance traveled on a route between two stops.
+        """
+        ordered_stop_ids = self.route_id_to_stops.get(route_id, [])
+        
+        try:
+            start_index = ordered_stop_ids.index(start_stop_id)
+            end_index = ordered_stop_ids.index(end_stop_id)
+        except ValueError:
+            return float('inf')  # Invalid route
+        
+        # Get the path of stops
+        if start_index < end_index:
+            path_stop_ids = ordered_stop_ids[start_index : end_index + 1]
+        else:
+            path_stop_ids = ordered_stop_ids[end_index : start_index + 1]
+            path_stop_ids.reverse()
+        
+        # Calculate total distance by summing distances between consecutive stops
+        total_distance = 0
+        for i in range(len(path_stop_ids) - 1):
+            stop1 = self.stop_id_to_stop.get(path_stop_ids[i])
+            stop2 = self.stop_id_to_stop.get(path_stop_ids[i + 1])
+            
+            if stop1 and stop2:
+                lat1, lon1 = stop1.get('lat'), stop1.get('lon')
+                lat2, lon2 = stop2.get('lat'), stop2.get('lon')
+                
+                if all([lat1, lon1, lat2, lon2]):
+                    total_distance += self._haversine(lat1, lon1, lat2, lon2)
+        
+        return total_distance
+
     def _get_stops_for_route(self, route_id, start_stop_id, end_stop_id):
         """
-        Gets the list of stop names between a start and end stop
-        on a specific route.
+        Returns a list of stop dicts (id, name, lat, lon) between start and end on route_id.
         """
         ordered_stop_ids = self.route_id_to_stops.get(route_id, [])
         try:
             start_index = ordered_stop_ids.index(start_stop_id)
             end_index = ordered_stop_ids.index(end_stop_id)
         except ValueError:
-            # One of the stops wasn't in the route's member list
-            return ["Error: Stop order not found in route data."]
+            return [{"error": "Stop order not found in route data."}]
 
-        # Get the slice of stops, ensuring correct direction
+        # slice in correct direction
         if start_index < end_index:
             path_stop_ids = ordered_stop_ids[start_index : end_index + 1]
         else:
             path_stop_ids = ordered_stop_ids[end_index : start_index + 1]
-            path_stop_ids.reverse() # Reverse to show correct travel direction
-        
-        # Map IDs to names
-        stop_names = []
+            path_stop_ids.reverse()
+
+        stop_objs = []
         for stop_id in path_stop_ids:
             stop = self.stop_id_to_stop.get(stop_id)
             if stop:
-                stop_names.append(stop.get('tags', {}).get('name', f'Stop ID {stop_id}'))
+                stop_objs.append({
+                    "id": stop_id,
+                    "name": stop.get("tags", {}).get("name", f"Stop ID {stop_id}"),
+                    "lat": stop.get("lat"),
+                    "lon": stop.get("lon")
+                })
             else:
-                stop_names.append(f'Stop ID {stop_id}')
-        
-        return stop_names
+                stop_objs.append({
+                    "id": stop_id,
+                    "name": f"Stop ID {stop_id}",
+                    "lat": None,
+                    "lon": None
+                })
+        return stop_objs
 
-    def _find_shortest_transfer_path(self, start_route_set, end_route_set):
+
+    def _find_best_direct_route(self, start_stop_id, end_stop_id, common_routes):
         """
-        Performs a Breadth-First Search (BFS) on the route_adjacency_graph
-        to find the path with the fewest transfers.
+        Find the direct route with the shortest distance between two stops.
+        """
+        best_route_id = None
+        min_distance = float('inf')
+        
+        for route_id in common_routes:
+            distance = self._calculate_route_distance(route_id, start_stop_id, end_stop_id)
+            if distance < min_distance:
+                min_distance = distance
+                best_route_id = route_id
+        
+        return best_route_id, min_distance
+
+    def _find_shortest_distance_path(self, start_stop_id, end_stop_id, start_route_set, end_route_set):
+        """
+        Performs BFS to find all paths with minimal transfers, then selects
+        the path with the shortest total travel distance.
         """
         queue = deque()
         visited = set()
+        min_transfers = float('inf')
+        all_paths = []
         
         # Start BFS from all routes connected to the start stop
-        # Each queue item is (route_id, path_list)
         for start_route in start_route_set:
-            queue.append((start_route, [start_route])) # (route, path_so_far)
+            queue.append((start_route, [start_route]))
             visited.add(start_route)
             
         while queue:
             current_route, path = queue.popleft()
             
+            # Skip paths longer than the minimum we've found
+            if len(path) - 1 > min_transfers:
+                continue
+            
             # GOAL: Have we reached a route connected to the end stop?
             if current_route in end_route_set:
-                return path # Found the shortest path!
+                transfers = len(path) - 1
+                if transfers < min_transfers:
+                    min_transfers = transfers
+                    all_paths = [path]
+                elif transfers == min_transfers:
+                    all_paths.append(path)
+                continue
                 
             # Explore neighbors (transfers)
             for neighbor_route in self.route_adjacency_graph[current_route]:
@@ -195,12 +262,60 @@ class BusRouteFinder:
                     visited.add(neighbor_route)
                     new_path = path + [neighbor_route]
                     queue.append((neighbor_route, new_path))
+        
+        if not all_paths:
+            return None, float('inf')
+        
+        # Now calculate total distance for each path and pick the shortest
+        best_path = None
+        min_total_distance = float('inf')
+        
+        for path in all_paths:
+            total_distance = 0
+            current_stop_id = start_stop_id
+            
+            for i, route_id in enumerate(path):
+                if i == len(path) - 1:
+                    # Last route: go to end stop
+                    next_stop_id = end_stop_id
+                else:
+                    # Find transfer point to next route
+                    next_route_id = path[i + 1]
+                    current_route_stops = set(self.route_id_to_stops.get(route_id, []))
+                    next_route_stops = set(self.route_id_to_stops.get(next_route_id, []))
+                    transfer_stops = current_route_stops & next_route_stops
                     
-        return None # No path found
+                    if not transfer_stops:
+                        total_distance = float('inf')
+                        break
+                    
+                    # Choose the transfer stop that minimizes distance from current position
+                    best_transfer_stop = None
+                    min_segment_dist = float('inf')
+                    
+                    for transfer_stop_id in transfer_stops:
+                        segment_dist = self._calculate_route_distance(route_id, current_stop_id, transfer_stop_id)
+                        if segment_dist < min_segment_dist:
+                            min_segment_dist = segment_dist
+                            best_transfer_stop = transfer_stop_id
+                    
+                    next_stop_id = best_transfer_stop
+                
+                # Add this segment's distance
+                segment_distance = self._calculate_route_distance(route_id, current_stop_id, next_stop_id)
+                total_distance += segment_distance
+                current_stop_id = next_stop_id
+            
+            if total_distance < min_total_distance:
+                min_total_distance = total_distance
+                best_path = path
+        
+        return best_path, min_total_distance
 
     def find_route(self, start_lat, start_lon, end_lat, end_lon):
         """
         Main public method to find a route between two coordinate pairs.
+        Returns the route with the shortest total travel distance.
         
         Returns:
             A dictionary describing the found route.
@@ -215,7 +330,6 @@ class BusRouteFinder:
         
         start_stop_id = start_stop_elem['id']
         start_stop_name = start_stop_elem.get('tags', {}).get('name', f'Stop ID {start_stop_id}')
-        # --- MODIFICATION START ---
         start_stop_lat = start_stop_elem.get('lat')
         start_stop_lon = start_stop_elem.get('lon')
 
@@ -240,7 +354,6 @@ class BusRouteFinder:
                 "distance_km": round(end_dist, 2)
             }
         }
-        # --- MODIFICATION END ---
         
         # --- 2. Check for Direct Route ---
         start_routes = self.stop_id_to_routes.get(start_stop_id, set())
@@ -256,25 +369,29 @@ class BusRouteFinder:
         common_routes = start_routes & end_routes
         
         if common_routes:
-            direct_route_id = list(common_routes)[0] # Just pick the first one
-            route_info = self.route_id_to_route.get(direct_route_id, {})
-            route_name = route_info.get('tags', {}).get('name', f'Route ID {direct_route_id}')
+            # Find the direct route with shortest distance
+            best_route_id, route_distance = self._find_best_direct_route(start_stop_id, end_stop_id, common_routes)
+            route_info = self.route_id_to_route.get(best_route_id, {})
+            route_name = route_info.get('tags', {}).get('name', f'Route ID {best_route_id}')
             
             result['route_type'] = "Direct"
+            result['total_distance_km'] = round(route_distance, 2)
             result['route'] = {
                 "name": route_name,
-                "id": direct_route_id,
-                "stops": self._get_stops_for_route(direct_route_id, start_stop_id, end_stop_id)
+                "id": best_route_id,
+                "stops": self._get_stops_for_route(best_route_id, start_stop_id, end_stop_id)
             }
             return result
             
-        # --- 3. Find Indirect Route (BFS) ---
-        route_path_ids = self._find_shortest_transfer_path(start_routes, end_routes)
+        # --- 3. Find Indirect Route with Shortest Distance ---
+        route_path_ids, total_distance = self._find_shortest_distance_path(
+            start_stop_id, end_stop_id, start_routes, end_routes
+        )
         
         if route_path_ids:
-            # We have a list of route IDs, e.g., [1, 2, 3]
-            # Now, let's find the transfer points.
             journey_legs = []
+            current_stop_id = start_stop_id
+            
             for i in range(len(route_path_ids)):
                 route_id = route_path_ids[i]
                 route_info = self.route_id_to_route.get(route_id, {})
@@ -282,41 +399,51 @@ class BusRouteFinder:
                 
                 leg = {"route_name": route_name, "route_id": route_id}
                 
-                # Find transfer stop
+                # Determine the end stop for this leg
                 if i < len(route_path_ids) - 1:
                     next_route_id = route_path_ids[i+1]
-                    
-                    # Find common stops between this route and the next
                     current_route_stops = set(self.route_id_to_stops.get(route_id, []))
                     next_route_stops = set(self.route_id_to_stops.get(next_route_id, []))
-                    
                     transfer_stop_ids = current_route_stops & next_route_stops
                     
-                    if transfer_stop_ids:
-                        transfer_stop_id = list(transfer_stop_ids)[0] # Pick one
-                        transfer_stop_elem = self.stop_id_to_stop.get(transfer_stop_id, {})
-                        
-                        transfer_stop_name = transfer_stop_elem.get('tags', {}).get('name', f'Stop ID {transfer_stop_id}')
-                        transfer_stop_lat = transfer_stop_elem.get('lat')
-                        transfer_stop_lon = transfer_stop_elem.get('lon')
-
-                        # Replace the simple string with an object
-                        leg['transfer_at'] = {
-                            "name": transfer_stop_name,
-                            "lat": transfer_stop_lat,
-                            "lon": transfer_stop_lon
-                        }
-                    else:
-                        leg['transfer_at'] = {
-                            "name": "Unknown Transfer Point",
-                            "lat": None,
-                            "lon": None
-                        }
-                        
+                    # Find the best transfer stop (closest to current position)
+                    best_transfer_stop_id = None
+                    min_dist = float('inf')
+                    
+                    for transfer_stop_id in transfer_stop_ids:
+                        dist = self._calculate_route_distance(route_id, current_stop_id, transfer_stop_id)
+                        if dist < min_dist:
+                            min_dist = dist
+                            best_transfer_stop_id = transfer_stop_id
+                    
+                    leg_end_stop_id = best_transfer_stop_id
+                else:
+                    leg_end_stop_id = end_stop_id
+                
+                # Calculate leg distance
+                leg_distance = self._calculate_route_distance(route_id, current_stop_id, leg_end_stop_id)
+                leg['distance_km'] = round(leg_distance, 2)
+                leg['stops'] = self._get_stops_for_route(route_id, current_stop_id, leg_end_stop_id)
+                
+                # Add transfer information
+                if i < len(route_path_ids) - 1:
+                    transfer_stop_elem = self.stop_id_to_stop.get(leg_end_stop_id, {})
+                    transfer_stop_name = transfer_stop_elem.get('tags', {}).get('name', f'Stop ID {leg_end_stop_id}')
+                    transfer_stop_lat = transfer_stop_elem.get('lat')
+                    transfer_stop_lon = transfer_stop_elem.get('lon')
+                    
+                    leg['transfer_at'] = {
+                        "name": transfer_stop_name,
+                        "lat": transfer_stop_lat,
+                        "lon": transfer_stop_lon
+                    }
+                
                 journey_legs.append(leg)
+                current_stop_id = leg_end_stop_id
                 
             result['route_type'] = "Indirect"
             result['transfers_needed'] = len(route_path_ids) - 1
+            result['total_distance_km'] = round(total_distance, 2)
             result['journey'] = journey_legs
             return result
 
@@ -352,18 +479,16 @@ class BusRouteFinder:
 if __name__ == "__main__":
     
     # Define file paths
-    # Using the file paths available in this environment
-    BUS_STOP_FILE = "Data\\BusStopData_with_relations.json"
-    ROUTE_FILE = "Data\\RouteData.json"
-    OUTPUT_FILE = "route_result.json"  # Output JSON file
+    BUS_STOP_FILE = "D:\Documents\Projects\Projects\Map-Project\TestAlgos\Data\BusStopData_with_relations.json"
+    ROUTE_FILE = "D:\Documents\Projects\Projects\Map-Project\TestAlgos\Data\RouteData.json"
+    OUTPUT_FILE = "route_result.json"
     
     # --- Example: Find a route ---
     
     #Mile 11
-    START_LAT, START_LON = -0.355911,5.550788
-    
-    # Near "37 Hospital"
-    END_LAT, END_LON = -0.183107,5.587610
+    START_LAT, START_LON =  5.690708,-0.247704
+
+    END_LAT, END_LON = 5.547630,-0.207072
     
     print(f"Initializing Bus Route Finder...")
     finder = BusRouteFinder(bus_stop_file=BUS_STOP_FILE, route_file=ROUTE_FILE)
@@ -372,7 +497,7 @@ if __name__ == "__main__":
     finder.build_data_structures()
     
     print("\n" + "="*30)
-    print(f"Finding route from ({START_LAT}, {START_LON}) to ({END_LAT}, {END_LON})...")
+    print(f"Finding shortest distance route from ({START_LAT}, {START_LON}) to ({END_LAT}, {END_LON})...")
     print("="*30)
     
     # Find the route
