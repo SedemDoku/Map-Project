@@ -3,13 +3,17 @@ require 'db_connect.php';
 
 // Start session securely
 if (session_status() === PHP_SESSION_NONE) {
+    // Detect if we're on HTTPS so the secure cookie flag works in production
+    $isSecure = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') || (!empty($_SERVER['HTTP_X_FORWARDED_PROTO']) && $_SERVER['HTTP_X_FORWARDED_PROTO'] === 'https');
+
+    // Use Lax by default so redirects from the login form work on localhost/HTTP
     session_set_cookie_params([
         'lifetime' => 0,
         'path' => '/',
         'domain' => '',
-        'secure' => true, // Should be true in production with HTTPS
+        'secure' => $isSecure,
         'httponly' => true,
-        'samesite' => 'Strict'
+        'samesite' => 'Lax'
     ]);
     session_start();
 }
@@ -37,11 +41,18 @@ if (!isset($_SESSION['user_id']) && isset($_COOKIE['remember_token'])) {
         // Auto-login successful
         $_SESSION['user_id'] = $row['id'];
         $_SESSION['username'] = $row['username'];
-        $_SESSION['role'] = $row['role'];
+
+
+        $_SESSION['role'] = $row['role']; // 'user' or 'admin'
+        $_SESSION['is_admin'] = ($row['role'] === 'admin');
+
+
         $_SESSION['login_time'] = time();
     } else {
         // Invalid token → delete cookie
-        setcookie("remember_token", "", time() - 3600, "/", "", true, true);
+        // Respect secure flag used during session cookie setup when removing cookie
+        $secureFlag = isset($isSecure) ? $isSecure : false;
+        setcookie("remember_token", "", time() - 3600, "/", "", $secureFlag, true);
     }
     $stmt->close();
 }
@@ -53,6 +64,10 @@ function is_logged_in() {
 
 // Check if user is admin (optional helper function)
 function is_admin() {
+    if (isset($_SESSION['is_admin'])) {
+        return !empty($_SESSION['is_admin']);
+    }
     return isset($_SESSION['role']) && $_SESSION['role'] === 'admin';
 }
+
 ?>

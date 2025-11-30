@@ -1,30 +1,39 @@
 <?php
 header('Content-Type: application/json');
-require 'db_connect.php';
 
-// Read input
+// Load secure session + auto-login handler
+require 'authentication.php';
+
+// Database connection
+require_once 'db_connect.php';
+
+// Read JSON input
 $input = json_decode(file_get_contents("php://input"), true);
 
 $email = trim($input['email'] ?? '');
-$pass   = trim($input['password'] ?? '');
+$password = trim($input['password'] ?? '');
 $remember = $input['remember'] ?? false;
 
-// Basic validation
-if (!$email || !$pass) {
-    echo json_encode(["status" => "error", "message" => "Email and password are required"]);
+// --- Basic validation ---
+if (!$email || !$password) {
+    echo json_encode([
+        "status" => "error",
+        "message" => "Email and password are required"
+    ]);
     exit;
 }
 
 if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
-    echo json_encode(["status" => "error", "message" => "Invalid email format"]);
+    echo json_encode([
+        "status" => "error",
+        "message" => "Invalid email format"
+    ]);
     exit;
 }
 
-/* ---------------------------------------------------
-   1. GET USER BY EMAIL ONLY (FIXED)
------------------------------------------------------*/
+// --- 1. Get user by email ---
 $stmt = $conn->prepare("
-    SELECT id, username, email, password 
+    SELECT id, username, email, password, role 
     FROM users 
     WHERE email = ?
 ");
@@ -32,70 +41,85 @@ $stmt->bind_param("s", $email);
 $stmt->execute();
 $result = $stmt->get_result();
 
-if (!$row = $result->fetch_assoc()) {
-    echo json_encode(["status" => "error", "message" => "Account not found"]);
+
+if (!$user = $result->fetch_assoc()) {
+    echo json_encode([
+        "status" => "error",
+        "message" => "Account not found"
+    ]);
     exit;
 }
 
-/* ---------------------------------------------------
-   2. VERIFY PASSWORD
------------------------------------------------------*/
-if (!password_verify($pass, $row['password'])) {
-    echo json_encode(["status" => "error", "message" => "Invalid password"]);
+// --- 2. Verify password ---
+if (!password_verify($password, $user['password'])) {
+    echo json_encode([
+        "status" => "error",
+        "message" => "Invalid password"
+    ]);
     exit;
 }
 
-/* ---------------------------------------------------
-   3. START SESSION AND LOGIN SUCCESS
------------------------------------------------------*/
-if (session_status() === PHP_SESSION_NONE) {
-    session_start();
-}
+// --- 3. Login successful → Set session variables ---
+// role column is boolean: 1 => admin, 0 => user
+$_SESSION['user_id'] = $user['id'];
+$_SESSION['username'] = $user['username'];
+$_SESSION['email'] = $user['email'];
+$_SESSION['login_time'] = time();
+$_SESSION['role'] = $user['role'];  // 'user' or 'admin'
+$_SESSION['is_admin'] = ($user['role'] === 'admin');
 
-$_SESSION['user_id'] = $row['id'];
-$_SESSION['username'] = $row['username'];
-$_SESSION['email'] = $row['email'];
 
 $response = [
-    "status" => "success",
-    "user_id" => $row['id'],
-    "username" => $row['username'],
-    "email" => $row['email']
+    "status"   => "success",
+    "user_id"  => $user['id'],
+    "username" => $user['username'],
+    "email"    => $user['email'],
+    "role"     => $user['role'],
+    "is_admin" => ($user['role'] === 'admin')
 ];
 
-/* ---------------------------------------------------
-   4. REMEMBER ME (OPTIONAL)
------------------------------------------------------*/
+
+// --- 4. Handle "Remember Me" ---
+// Determine if the connection is secure so remember cookie security is set accordingly
+$isSecure = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') || (!empty($_SERVER['HTTP_X_FORWARDED_PROTO']) && $_SERVER['HTTP_X_FORWARDED_PROTO'] === 'https');
+
 if ($remember) {
+
+    // Generate a strong random token
     $token = bin2hex(random_bytes(32)); 
-    
-    // Store hashed token in database
+
+    // Hash to store in database
     $token_hash = hash("sha256", $token);
     $expiry = date("Y-m-d H:i:s", time() + (30 * 24 * 60 * 60)); // 30 days
 
-    $stmt2 = $conn->prepare("UPDATE users SET remember_token = ?, remember_token_expires = ? WHERE id = ?");
-    $stmt2->bind_param("ssi", $token_hash, $expiry, $row['id']);
+    // Save hashed token + expiry in DB
+    $stmt2 = $conn->prepare("
+        UPDATE users 
+        SET remember_token = ?, remember_token_expires = ? 
+        WHERE id = ?
+    ");
+    $stmt2->bind_param("ssi", $token_hash, $expiry, $user['id']);
     $stmt2->execute();
     $stmt2->close();
 
+    // Set cookie with raw token
     setcookie(
         "remember_token",
         $token,
         time() + (30 * 24 * 60 * 60), // 30 days
         "/",
         "",
-        true,  // secure - should be true in production
+        $isSecure,  // secure flag based on HTTPS
         true   // HttpOnly
     );
 
     $response["remember"] = true;
 }
 
-/* ---------------------------------------------------
-   CLEANUP + OUTPUT
------------------------------------------------------*/
+// Cleanup
 $stmt->close();
 $conn->close();
 
+// Output success response
 echo json_encode($response);
 ?>

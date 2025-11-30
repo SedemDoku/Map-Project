@@ -243,7 +243,7 @@
     });
 
     document.getElementById("loginBtn").addEventListener("click", async () => {
-      const email = document.getElementById("email").value; // Changed variable to email
+      const email = document.getElementById("email").value;
       const pass = document.getElementById("password").value;
       const remember = document.getElementById("rememberMe").checked;
       const error = document.getElementById("errorMsg");
@@ -267,11 +267,10 @@
       error.textContent = "";
 
       try {
-        const res = await fetch('login.php', {
+                const res = await fetch('login.php', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          // Sending 'email' instead of 'username'
-          body: JSON.stringify({ email: email, password: pass }) 
+                    body: JSON.stringify({ email: email, password: pass, remember: remember }) 
         });
         
         const contentType = res.headers.get("content-type");
@@ -289,23 +288,28 @@
               localStorage.removeItem("corte_saved_email");
           }
 
-          localStorage.setItem("currentUser", data.username); // Still saving username for display if needed
+          localStorage.setItem("currentUser", data.username);
           localStorage.setItem("userId", data.user_id);
-          
+
           btn.style.background = "#10b981"; 
           btn.textContent = "Success!";
-          setTimeout(() => {
-              window.location.href = "dashboard.html";
-          }, 500);
+
+          // Role-based redirection
+          if (data.role === "admin") {
+              setTimeout(() => { window.location.href = "admin.php"; }, 500);
+          } else {
+              setTimeout(() => { window.location.href = "dashboard.html"; }, 500);
+          }
+
         } else {
           error.textContent = data.message || "Invalid credentials";
-          btn.textContent = "Sign in";
+          btn.textContent = "Login";
           btn.disabled = false;
         }
       } catch (err) {
         console.error(err);
         error.textContent = "Connection failed. Please try again.";
-        btn.textContent = "Sign in";
+        btn.textContent = "Login";
         btn.disabled = false;
       }
     });

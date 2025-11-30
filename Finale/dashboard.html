@@ -57,6 +57,7 @@
         align-items: center;
         justify-content: center;
         font-size: 1.1rem;
+        text-decoration: none;
     }
 
     .nav-item:hover { 
@@ -145,9 +146,15 @@
         border-color: var(--primary);
     }
 
-    /* Button */
-    button#searchBtn { 
-        width: 100%; 
+    /* Buttons */
+    .button-group {
+      display: flex;
+      gap: 10px;
+      margin-top: 15px;
+    }
+    
+    #searchBtn { 
+        flex: 1;
         padding: 12px; 
         background: var(--primary); 
         color: white; 
@@ -157,10 +164,39 @@
         font-weight: 600; 
         font-size: 0.95rem;
         transition: background 0.2s;
-        margin-top: 8px;
     }
 
-    button#searchBtn:hover { background: var(--primary-hover); }
+    #searchBtn:hover { background: var(--primary-hover); }
+    
+    .secondary-btn {
+      flex: 1;
+      background: var(--bg-input);
+      color: var(--text-muted);
+      border: 1px solid var(--border);
+      padding: 12px;
+      border-radius: 8px;
+      cursor: pointer;
+      font-size: 0.9rem;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      transition: all 0.2s ease;
+    }
+    
+    .secondary-btn:hover {
+      background: var(--border);
+      color: var(--text-main);
+    }
+    
+    .secondary-btn:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+    
+    .secondary-btn i {
+      font-size: 1rem;
+    }
 
     /* Results Area */
     #instructions { 
@@ -196,7 +232,11 @@
     #map { flex-grow: 1; height: 100%; }
     
     /* Feedback */
-    #errorMsg { font-size: 0.85rem; margin-top: 5px; }
+    #errorMsg { 
+        font-size: 0.85rem; 
+        margin-top: 5px; 
+        min-height: 20px;
+    }
   </style>
 </head>
 <body>
@@ -208,9 +248,12 @@
     <button class="nav-item active" title="Navigation">
       <i class="fa-solid fa-location-arrow"></i>
     </button>
-    <button class="nav-item" title="Saved Routes">
+    <a href="my_routes.php" class="nav-item" title="Saved Routes">
       <i class="fa-regular fa-bookmark"></i>
-    </button>
+    </a>
+    <a href="logout.php" class="nav-item" title="Logout">
+      <i class="fa-solid fa-right-from-bracket"></i>
+    </a>
     <button class="nav-item" title="Settings">
       <i class="fa-solid fa-gear"></i>
     </button>
@@ -233,17 +276,21 @@
         <input id="end" placeholder="Destination (e.g. 37 Hospital)">
     </div>
 
-    <button id="searchBtn">Find Trotro Route</button>
+    <div class="button-group">
+      <button id="searchBtn">Find Trotro Route</button>
+      <button id="saveRouteBtn" class="secondary-btn" disabled>
+        <i class="fa-regular fa-bookmark"></i> Save Route
+      </button>
+    </div>
     
     <div id="errorMsg"></div>
-    <div id="instructions">
-        </div>
+    <div id="instructions"></div>
   </div>
 
   <div id="map"></div>
 
   <script>
-    let map, geocoder, currentPolyline;
+    let map, geocoder, currentPolyline, currentRouteData = null;
     let markers = []; // Array to hold all markers
 
     // Custom Dark Theme for Google Maps to match the UI
@@ -280,11 +327,92 @@
       geocoder = new google.maps.Geocoder();
     }
 
+    // Handle saving route
+    document.getElementById('saveRouteBtn').addEventListener('click', async function() {
+      if (!currentRouteData) return;
+      
+      try {
+        const saveBtn = document.getElementById('saveRouteBtn');
+        saveBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Saving...';
+        saveBtn.disabled = true;
+
+        const response = await fetch('save_route.php', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            route_name: `Route from ${document.getElementById('start').value} to ${document.getElementById('end').value}`,
+            start_lat: currentRouteData.start.lat,
+            start_lng: currentRouteData.start.lng,
+            end_lat: currentRouteData.end.lat,
+            end_lng: currentRouteData.end.lng,
+            route_data: currentRouteData
+          }),
+          credentials: 'same-origin' // Include cookies for session
+        });
+        
+        const result = await response.json();
+        
+        if (response.ok) {
+          // Update the button to show it's been saved
+          saveBtn.innerHTML = '<i class="fa-solid fa-check"></i> Saved';
+          saveBtn.disabled = true;
+          
+          // Show success message
+          const errorDiv = document.getElementById('errorMsg');
+          errorDiv.style.color = '#4CAF50';
+          errorDiv.innerHTML = '<i class="fa-solid fa-check-circle"></i> Route saved successfully!';
+          
+          // Remove success message after 3 seconds
+          setTimeout(() => {
+            if (errorDiv.textContent.includes('successfully')) {
+              errorDiv.textContent = '';
+            }
+          }, 3000);
+        } else {
+          throw new Error(result.message || 'Failed to save route');
+        }
+      } catch (error) {
+        console.error('Error saving route:', error);
+        const errorDiv = document.getElementById('errorMsg');
+        errorDiv.style.color = '#ef4444';
+        errorDiv.textContent = 'Failed to save route: ' + error.message;
+        
+        // Re-enable save button on error
+        const saveBtn = document.getElementById('saveRouteBtn');
+        saveBtn.innerHTML = '<i class="fa-regular fa-bookmark"></i> Save Route';
+        saveBtn.disabled = false;
+      }
+    });
+    
+    // Function to update the save button state
+    function updateSaveButton(hasRoute) {
+      const saveBtn = document.getElementById('saveRouteBtn');
+      saveBtn.disabled = !hasRoute;
+      if (hasRoute) {
+        saveBtn.innerHTML = '<i class="fa-regular fa-bookmark"></i> Save Route';
+      }
+    }
+    
+    // Call this when a route is successfully found
+    function onRouteFound(routeData) {
+      currentRouteData = routeData;
+      updateSaveButton(true);
+    }
+    
+    // Call this when clearing the map
+    function onClearMap() {
+      currentRouteData = null;
+      updateSaveButton(false);
+    }
+
     // Function to clear all map overlays
     function clearMapOverlays() {
       if(currentPolyline) currentPolyline.setMap(null);
       markers.forEach(marker => marker.setMap(null));
       markers = [];
+      onClearMap();
     }
 
     function addMarker(lat, lng, title, iconUrl, label) {
@@ -330,7 +458,8 @@
       try {
         // 1. Geocode
         const [startCoords, endCoords] = await Promise.all([
-           getCoordinates(startTxt), getCoordinates(endTxt)
+           getCoordinates(startTxt), 
+           getCoordinates(endTxt)
         ]);
 
         // 2. Call PHP API
@@ -338,8 +467,10 @@
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
           body: JSON.stringify({
-            startLat: startCoords.lat, startLon: startCoords.lng,
-            endLat: endCoords.lat, endLon: endCoords.lng
+            startLat: startCoords.lat, 
+            startLon: startCoords.lng,
+            endLat: endCoords.lat, 
+            endLon: endCoords.lng
           })
         });
 
@@ -356,6 +487,17 @@
         // 3. Visualize
         const route = data.result;
         
+        // Store route data for saving
+        currentRouteData = {
+          start: { lat: route.start_stop.lat, lng: route.start_stop.lon, name: route.start_stop.name },
+          end: { lat: route.end_stop.lat, lng: route.end_stop.lon, name: route.end_stop.name },
+          route_type: route.route_type,
+          route_data: route
+        };
+        
+        // Enable save button
+        updateSaveButton(true);
+        
         // Add start and end point markers (using the closest bus stops coordinates)
         addMarker(route.start_stop.lat, route.start_stop.lon, `Start: ${route.start_stop.name}`, 'http://maps.google.com/mapfiles/ms/icons/green-dot.png', 'A');
         addMarker(route.end_stop.lat, route.end_stop.lon, `End: ${route.end_stop.name}`, 'http://maps.google.com/mapfiles/ms/icons/red-dot.png', 'B');
@@ -366,7 +508,7 @@
 
         // Display Instructions & Draw Route
         if(route.route_type === "Direct") {
-            const leg = route.route; // Note the property name change from Python to PHP/JS access
+            const leg = route.route;
             
             instructDiv.innerHTML = `
                 <div class="leg-card">
@@ -374,7 +516,7 @@
                         <i class="fa-solid fa-bus"></i> Direct Route Found
                     </span>
                     <div class="leg-details">
-                        Take **${leg.name}** to your destination.
+                        Take <strong>${leg.name}</strong> to your destination.
                     </div>
                     <div class="leg-meta">
                         <span class="badge">Direct</span>
@@ -389,7 +531,7 @@
             currentPolyline = new google.maps.Polyline({
               path: path,
               geodesic: true,
-              strokeColor: "#007afc", // Bright blue
+              strokeColor: "#007afc",
               strokeOpacity: 1.0,
               strokeWeight: 6,
               map: map
@@ -414,19 +556,20 @@
             route.journey.forEach((leg, idx) => {
                 const stops = leg.stops || [];
                 const transferInfo = leg.transfer_at ? 
-                    `<br/><span class='leg-details'><i class="fa-solid fa-right-left"></i> Transfer at: **${leg.transfer_at.name}**</span>` : 
+                    `<div class='leg-details'><i class="fa-solid fa-right-left"></i> Transfer at: <strong>${leg.transfer_at.name}</strong></div>` : 
                     '';
 
                 html += `
-                    <div class="leg-card" style="border-left-color: ${colors[idx % colors.length]};">
+                    <div class="leg-card" style="border-left-color: ${colors[idx % colors.length]}80;">
                         <span class="leg-header">
-                            <i class="fa-solid fa-bus"></i> Leg ${idx+1}: Take **${leg.route_name}**
+                            <i class="fa-solid fa-bus"></i> Leg ${idx+1}: Take <strong>${leg.route_name}</strong>
                         </span>
                         <div class="leg-meta">
-                            <span class="badge" style="background: ${colors[idx % colors.length]}33; color: ${colors[idx % colors.length]};">Route ${idx+1}</span>
+                            <span class="badge" style="background: ${colors[idx % colors.length]}33; color: ${colors[idx % colors.length]};">Leg ${idx+1}</span>
                             <span><i class="fa-solid fa-route"></i> ${leg.distance_km} km</span>
-                            ${transferInfo}
+                            <span><i class="fa-solid fa-stop"></i> ${stops.length} stops</span>
                         </div>
+                        ${transferInfo}
                     </div>
                 `;
                 
@@ -436,7 +579,7 @@
                     new google.maps.Polyline({
                         path: legPath,
                         geodesic: true,
-                        strokeColor: colors[idx % colors.length], 
+                        strokeColor: colors[idx % colors.length],
                         strokeOpacity: 1.0,
                         strokeWeight: 6,
                         map: map

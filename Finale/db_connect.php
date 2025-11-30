@@ -1,12 +1,11 @@
 <?php
 // db_connect.php - Improved with basic error handling
-$host = "localhost";
-$username = "root"; 
-$password = ""; // WARNING: Use environment variables in production
-$database = "corte_db1";
+$servername = "localhost"; // because PHP is running on the same server as MySQL
+$username = "rose.mpawenayo";
+$password = "4926202714"; // the one you set after the password reset
+$dbname = "webtech_2025A_rose_mpawenayo";
 
-// Create connection
-$conn = new mysqli($host, $username, $password, $database);
+$conn = new mysqli($servername, $username, $password, $dbname);
 
 // Check connection
 if ($conn->connect_error) {
